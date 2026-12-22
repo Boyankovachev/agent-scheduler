@@ -41,6 +41,8 @@ Open **Runs** and pick one. The buttons open it in your terminal or in the Claud
 
 The desktop app shows a thread in its sidebar, under its folder, once you've opened it there. A thread that is still working or waiting for your answer opens only in the terminal.
 
+**Want more room?** The [desktop app](https://github.com/Boyankovachev/agent-scheduler-app) is a full window on the same schedules: read and search past conversations, see your week on a calendar, and change several schedules at once.
+
 ## Let Claude schedule things for you
 
 The repo has a skill that teaches Claude to use your scheduler. It isn't installed unless you do so:
