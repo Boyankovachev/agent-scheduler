@@ -59,7 +59,7 @@ You get a notification for everything an agent adds or changes. A schedule that 
 Nothing can run then. A missed run starts once when the computer is back, or is skipped if you choose that under *Advanced*.
 
 **What if the previous run is still going?**
-The new one is skipped, and you can see that under *Runs*. You can change this under *Advanced* too.
+The new one is skipped, and you can see that under *Runs*. You can change this under *Advanced* too. A thread that is waiting for you doesn't count, so one unanswered question never blocks tomorrow's run.
 
 **What does it cost?**
 The scheduler is free. Each run uses your Claude plan or API credit just like a thread you start yourself, so a big prompt every hour adds up.

@@ -111,6 +111,39 @@ class Runs(Sandbox):
         self.sessions(state="done")
         self.assertEqual(self.start(s)["status"], "running")
 
+    def test_prompts_reach_the_agent_untouched_by_systemd(self):
+        self.start(self.make(prompt="Replace ${VERSION} and $$"))
+        launch = next(call for call in self.log("systemd-run") if "--scope" in call)
+        self.assertIn("--expand-environment=no", launch[:launch.index("--")])
+
+    def test_a_thread_that_started_is_never_lost(self):
+        claude = agents.AGENTS["claude"]
+        s = self.make()
+        with mock.patch.object(claude, "_list", side_effect=agents.AgentError("no")):
+            record = self.start(s)
+        self.assertEqual((record["status"], record["job"], record["session"]), ("running", "00000001", ""))
+        self.assertEqual(self.start(s)["status"], "skipped")
+        self.assertEqual(store.get_run(record["id"])["session"], "00000001-session")
+
+    def test_held_back_when_it_comes_to_bypass_permissions(self):
+        s = self.make(permission="", approved=False)
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude/settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
+        with self.assertRaises(ValueError):
+            self.start(s)
+        self.assertTrue(store.get_schedule(s["id"])["needs_approval"])
+        self.assertEqual(self.launched(), [])
+        self.assertIn("on hold", " ".join(self.log("omarchy-notification-send")[0]))
+        store.change_schedule(s["id"], approved=True, needs_approval=False)
+        self.assertEqual(self.start(s)["status"], "running")
+
+    def test_a_finished_run_stays_finished(self):
+        record = self.start(self.make())
+        stale = dict(record)
+        store.save_run({**record, "status": "done", "ended": store.now()})
+        self.assertFalse(runner._apply(stale, agents.Progress("running")))
+        self.assertEqual(store.get_run(record["id"])["status"], "done")
+
     def test_overlap_can_be_allowed(self):
         s = self.make(overlap="allow")
         self.assertEqual([self.start(s)["status"], self.start(s)["status"]], ["running", "running"])

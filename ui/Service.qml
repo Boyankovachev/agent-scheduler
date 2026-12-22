@@ -53,6 +53,10 @@ Item {
     call(command, done)
   }
 
+  // Once at the start: it brings the timers back after the plugin was
+  // installed again, and catches up with runs that went on without us.
+  Component.onCompleted: call(["state"], function() { file.reread() })
+
   function refresh() {
     call(["state"], function() { file.reread() })
     call(["options"], function(answer) { root.options = answer })

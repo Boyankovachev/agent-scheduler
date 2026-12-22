@@ -35,6 +35,9 @@ DEFAULTS = {
     "workspace": "folder",
     "files": [],
     "enabled": True,
+    # Whether a person wrote or approved what this schedule does now, and
+    # whether it is held back until one does.
+    "approved": False,
     "needs_approval": False,
     "added_by": "",
 }
@@ -53,13 +56,28 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+_held = False
+
+
 @contextmanager
 def lock():
-    """One writer at a time: the panel, timers and agents all use this store."""
+    """One writer at a time: the panel, timers and agents all use this store.
+
+    Read, change and save inside one lock, or someone else's change in between
+    is lost. Taking it again while holding it is fine.
+    """
+    global _held
+    if _held:
+        yield
+        return
     paths.state().mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(paths.state() / "lock", "w") as handle:
         flock(handle, LOCK_EX)
-        yield
+        _held = True
+        try:
+            yield
+        finally:
+            _held = False
 
 
 def write_json(path: Path, value) -> None:
@@ -131,12 +149,13 @@ def validate(raw: dict) -> dict:
         clean[key] = _line(value)[:200]
         if clean[key].startswith("-"):
             raise ScheduleError(f"“{clean[key]}” isn't a valid {key.replace('_', ' ')}.")
+    clean["agent"] = clean["agent"] or DEFAULTS["agent"]
     for key, allowed in CHOICES.items():
         value = raw.get(key, clean[key])
         if value not in allowed:
             raise ScheduleError(f"“{value}” isn't a choice for {key}. Use {' or '.join(allowed)}.")
         clean[key] = value
-    for key in ("enabled", "needs_approval"):
+    for key in ("enabled", "approved", "needs_approval"):
         clean[key] = bool(raw.get(key, clean[key]))
     return clean
 

@@ -139,7 +139,22 @@ PanelKeyCatcher {
     else if (key === "r" && cursorShown && page === "schedules" && row >= 0 && row < rows.length && !rows[row].needs_approval)
       perform("run", rows[row])
   }
-  onRowsChanged: if (row > lastRow) row = lastRow
+
+  // Lists change while you look at them. The cursor stays with its item, so
+  // Enter never acts on whatever moved into its place.
+  property string rowId: ""
+  function rememberRow() { rowId = row >= 0 && row < rows.length ? rows[row].id : "" }
+  onRowChanged: rememberRow()
+  onRowsChanged: {
+    if (row < 0) return
+    var most = page === "runs" || rows.length === 0 ? rows.length - 1 : rows.length
+    var found = rowId === "" ? most : rows.findIndex(function(item) { return item.id === root.rowId })
+    if (found < 0) column = 0
+    row = found < 0 ? Math.min(row, most) : found
+    rememberRow()
+  }
+  readonly property alias pointer: pointer
+  PointerMoveGate { id: pointer; referenceItem: root }
 
   function reveal(item) {
     if (!item) return

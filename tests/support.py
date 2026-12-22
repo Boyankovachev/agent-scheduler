@@ -51,6 +51,8 @@ import json, os, subprocess, sys
 name = os.path.basename(sys.argv[0])
 with open(os.path.join(os.environ["FAKE"], name + ".log"), "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
+if name == "systemctl" and "enable" in sys.argv and os.path.exists(os.path.join(os.environ["FAKE"], "refuse-systemctl")):
+    sys.exit("Failed to connect to bus")
 if name == "systemd-run" and "--scope" in sys.argv:
     sys.exit(subprocess.run(sys.argv[sys.argv.index("--") + 1:]).returncode)
 if name == "loginctl" and "show-user" in sys.argv:

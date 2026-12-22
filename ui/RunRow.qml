@@ -24,7 +24,8 @@ CursorSurface {
     anchors.fill: parent
     hoverEnabled: true
     cursorShape: root.actions.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
-    onEntered: root.view.point(root.line, 0)
+    // Only when the pointer moves, not when a new list appears beneath it.
+    onPositionChanged: function(mouse) { if (root.view.pointer.moved(this, mouse)) root.view.point(root.line, 0) }
     onClicked: if (root.actions.length > 0) root.view.perform(root.actions[0], root.run)
   }
 

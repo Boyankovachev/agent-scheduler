@@ -184,7 +184,10 @@ class Claude(Agent):
         if done.returncode != 0 or not found:
             raise self._explain(said)
         job = found[1]
-        entry = next((e for e in self._list(home) if e.get("id") == job), {})
+        try:
+            entry = next((e for e in self._list(home) if e.get("id") == job), {})
+        except AgentError:
+            entry = {}  # the thread is running all the same; its session ID can follow later
         return Started(session=str(entry.get("sessionId") or ""), job=job, home=home)
 
     @staticmethod
@@ -286,7 +289,8 @@ class Claude(Agent):
             # Claude's background service starts with the first session and
             # hosts later ones too. In a scope of its own it outlives this run;
             # inside ours, systemd would stop every session along with us.
-            command = [systemd_run, "--user", "--scope", "--collect", "--quiet",
+            # Without --expand-environment=no it fills in ${...} in the prompt.
+            command = [systemd_run, "--user", "--scope", "--collect", "--quiet", "--expand-environment=no",
                        "--description", f"Agent thread: {scope}", "--", *command]
         try:
             return subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=cwd,

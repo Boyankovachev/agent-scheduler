@@ -51,9 +51,19 @@ class Systemd:
         if not wanted:
             service_changed = (units / SERVICE).exists()
             (units / SERVICE).unlink(missing_ok=True)
-        if gone or changed or service_changed:
-            self._systemctl("daemon-reload")
-        for name in changed:
+        try:
+            if gone or changed or service_changed:
+                self._systemctl("daemon-reload")
+            self._start(changed)
+        except SchedulerError:
+            # Files that match would look settled next time. Without them, the
+            # next sync tries again.
+            for name in [*changed, SERVICE]:
+                (units / name).unlink(missing_ok=True)
+            raise
+
+    def _start(self, names: list[str]) -> None:
+        for name in names:
             # A persistent timer catches up from its last run. For one that was
             # just made, edited or resumed that would be a run nobody asked for.
             self._systemctl("stop", name, check=False)
@@ -85,8 +95,8 @@ class Systemd:
     def start_detached(self, arguments: list[str], label: str) -> None:
         """Run one of our own commands on its own, outside whatever called us."""
         done = subprocess.run(
-            [paths.find("systemd-run") or "systemd-run", "--user", "--collect", "--quiet", "--description", label, "--",
-             str(paths.program()), *arguments],
+            [paths.find("systemd-run") or "systemd-run", "--user", "--collect", "--quiet", "--expand-environment=no",
+             "--description", label, "--", str(paths.program()), *arguments],
             capture_output=True, text=True, timeout=30,
         )
         if done.returncode != 0:

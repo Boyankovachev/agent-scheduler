@@ -35,34 +35,54 @@ def calling_agent() -> str:
 # ---- Changing schedules
 
 
-def commit(raw: dict) -> dict:
-    """Save a schedule and set its timer."""
+def commit(fields: dict) -> dict:
+    """Save a new schedule, or the changed fields of one that exists, and set its timer."""
     by = calling_agent()
-    new = not raw.get("id")
-    if new:
-        raw = {**raw, "added_by": by}
-    clean = store.validate(raw)
-    chosen = agents.AGENTS.get(agents.default_id() if clean["agent"] == "default" else clean["agent"])
-    # An agent can't grant itself free rein: a person approves that in the panel.
-    clean["needs_approval"] = bool(by and chosen and chosen.unrestricted(clean["permission"]))
     with store.lock():
+        before = store.get_schedule(fields["id"]) if fields.get("id") else None
+        raw = {**(before or {"added_by": by}), **fields}
+        raw["when"] = _whole(raw.get("when"), before)
+        clean = store.validate(raw)
+        # An agent can't grant itself free rein: a person approves that in the
+        # panel. Saving the form isn't approval, since that is easily done
+        # without noticing what is being approved.
+        free = agents.unrestricted(clean["agent"], clean["permission"])
+        clean["approved"] = not by and not (free and before and before["needs_approval"])
+        clean["needs_approval"] = free and not clean["approved"]
         saved = store.save_schedule(clean)
         try:
             SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
         except SchedulerError:
-            if new:
+            if not before:
                 store.delete_schedule(saved["id"])
             raise
         summary.write()
-    if by:
-        what = f"{by} added a schedule" if new else f"{by} changed a schedule"
-        body = f"{saved['name']}: {schedule.describe(saved['when'])}"
-        notify.send("added", what, body + (". Approve it in the panel to turn it on." if saved["needs_approval"] else ""))
+    _tell(f"{by} changed a schedule" if before else f"{by} added a schedule", saved)
     return saved
+
+
+def _whole(when, before: dict | None):
+    """Fill in what --days or --at left out: from the schedule as it was, or every day."""
+    if not isinstance(when, dict) or when.get("type") != "simple":
+        return when
+    was = before["when"] if before and before["when"]["type"] == "simple" else {}
+    parts = {"days": was.get("days", schedule.parse_days("daily")), "times": was.get("times", [])}
+    return {**when, **{key: value if when.get(key) is None else when[key] for key, value in parts.items()}}
+
+
+def _tell(what: str, s: dict) -> None:
+    """Let the user know what an agent did. Their own changes need no telling."""
+    if calling_agent():
+        body = f"{s['name']}: {schedule.describe(s['when'])}"
+        notify.send("added", what, body + (". Approve it in the panel to turn it on." if s["needs_approval"] else ""))
 
 
 def switch(schedule_id: str, **fields) -> dict:
     with store.lock():
+        s = store.get_schedule(schedule_id)
+        if fields.get("enabled") and calling_agent() and agents.unrestricted(s["agent"], s["permission"]):
+            # Turning it back on is as good as adding it.
+            fields.update(approved=False, needs_approval=True)
         saved = store.change_schedule(schedule_id, **fields)
         SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
         summary.write()
@@ -76,7 +96,8 @@ def when_from(args) -> dict | None:
         return {"type": "cron", "cron": args.cron}
     if args.at or args.days:
         times = [t for value in args.at or [] for t in value.split(",") if t.strip()]
-        return {"type": "simple", "days": schedule.parse_days(args.days or "daily"), "times": times}
+        return {"type": "simple", "days": schedule.parse_days(args.days) if args.days else None,
+                "times": times if args.at else None}
     return None
 
 
@@ -107,7 +128,7 @@ def cmd_add(args):
 
 
 def cmd_edit(args):
-    saved = commit({**store.get_schedule(args.id), **fields_from(args)})
+    saved = commit({**fields_from(args), "id": args.id})
     return saved, "\n".join([f"Changed “{saved['name']}” ({saved['id']})", *_facts(saved)])
 
 
@@ -148,11 +169,13 @@ def cmd_save(_args):
 
 def cmd_pause(args):
     saved = switch(args.id, enabled=False)
+    _tell(f"{calling_agent()} paused a schedule", saved)
     return saved, f"Paused “{saved['name']}”."
 
 
 def cmd_resume(args):
     saved = switch(args.id, enabled=True)
+    _tell(f"{calling_agent()} turned on a schedule", saved)
     note = " It still has to be approved in the panel." if saved["needs_approval"] else ""
     return saved, f"“{saved['name']}” is on.{note}"
 
@@ -160,17 +183,18 @@ def cmd_resume(args):
 def cmd_approve(args):
     if calling_agent():
         raise ScheduleError("Only a person can approve a schedule. Do it in the panel.")
-    saved = switch(args.id, needs_approval=False)
+    saved = switch(args.id, approved=True, needs_approval=False)
     return saved, f"Approved “{saved['name']}”."
 
 
 def cmd_remove(args):
     with store.lock():
-        name = store.get_schedule(args.id)["name"]
+        gone = store.get_schedule(args.id)
         store.delete_schedule(args.id)
         SCHEDULER.sync(store.list_schedules())
         summary.write()
-    return {"id": args.id}, f"Removed “{name}”. Its past threads stay in your agent."
+    _tell(f"{calling_agent()} removed a schedule", {**gone, "needs_approval": False})
+    return {"id": args.id}, f"Removed “{gone['name']}”. Its past threads stay in your agent."
 
 
 # ---- Looking
@@ -360,6 +384,7 @@ def cmd_doctor(_args):
 def cmd_uninstall(_args):
     with store.lock():
         SCHEDULER.sync([])
+        summary.write(timers=False)
     return {}, (f"Removed the timers. Your schedules are still in {paths.config()} and past runs in {paths.state()}. "
                 "Delete those folders if you don't want them.")
 

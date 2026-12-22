@@ -11,7 +11,7 @@ from .schedulers.systemd import active
 SHOWN_RUNS = 50
 
 
-def build() -> dict:
+def build(timers: bool = True) -> dict:
     runs = store.list_runs()
     last: dict[str, dict] = {}
     for record in runs:
@@ -19,7 +19,7 @@ def build() -> dict:
     schedules = []
     for s in store.list_schedules():
         try:
-            coming = [m.isoformat() for m in schedule.next_runs(s["when"], 1)] if active(s) else []
+            coming = [m.isoformat() for m in schedule.next_runs(s["when"], 1)] if timers and active(s) else []
             described = schedule.describe(s["when"])
         except schedule.ScheduleError as error:
             coming, described = [], str(error)
@@ -33,7 +33,9 @@ def build() -> dict:
     }
 
 
-def write() -> dict:
-    found = build()
-    store.write_json(paths.summary(), found)
+def write(timers: bool = True) -> dict:
+    # Under the lock, so an older picture never replaces a newer one.
+    with store.lock():
+        found = build(timers)
+        store.write_json(paths.summary(), found)
     return found

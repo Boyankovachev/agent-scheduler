@@ -56,6 +56,69 @@ class Commands(Sandbox):
         self.assertEqual((self.units(), self.tool("list")), ({}, []))
         self.assertIn("no schedule", self.tool("show", saved["id"], ok=False)["error"])
 
+    def test_edit_changes_only_what_you_name(self):
+        saved = self.add()
+        when = self.tool("edit", saved["id"], "--at", "08:30")["when"]
+        self.assertEqual(when, {"type": "simple", "days": [1, 2, 3, 4, 5], "times": ["08:30"]})
+        when = self.tool("edit", saved["id"], "--days", "mon")["when"]
+        self.assertEqual(when, {"type": "simple", "days": [1], "times": ["08:30"]})
+
+    def form(self, saved, **changes):
+        """What the panel sends: what the form shows, and nothing else."""
+        hidden = ("enabled", "approved", "needs_approval", "added_by", "created", "updated")
+        return self.tool("save", stdin=json.dumps({**{k: v for k, v in saved.items() if k not in hidden}, **changes}))
+
+    def test_saving_the_form_leaves_a_paused_schedule_paused(self):
+        saved = self.add(**BY_AGENT)
+        self.tool("pause", saved["id"])
+        after = self.form(saved, name="Renamed")
+        self.assertEqual((after["name"], after["enabled"], after["added_by"]), ("Renamed", False, "Claude Code"))
+        self.assertEqual(self.units(), {})
+        no_days = {"type": "simple", "days": [], "times": ["09:00"]}
+        self.assertIn("day", self.tool("save", stdin=json.dumps({**saved, "when": no_days}), ok=False)["error"])
+
+    def test_saving_the_form_is_not_approval(self):
+        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
+        self.assertTrue(self.form(saved, name="Renamed")["needs_approval"])
+        self.assertEqual(self.units(), {})
+        self.assertFalse(self.form(saved, permission="auto")["needs_approval"])
+        self.assertEqual(len(self.units()), 2)
+
+    def test_an_agent_cannot_turn_a_bypass_schedule_back_on(self):
+        saved = self.add("--permission", "bypassPermissions")
+        self.tool("pause", saved["id"])
+        self.assertTrue(self.tool("resume", saved["id"], **BY_AGENT)["needs_approval"])
+        self.assertEqual(self.units(), {})
+
+    def test_an_unclear_agent_still_needs_approval(self):
+        self.assertTrue(self.add("--agent", "", "--permission", "bypassPermissions", **BY_AGENT)["needs_approval"])
+        for default in ("codex", ""):
+            saved = self.add("--permission", "bypassPermissions", **BY_AGENT, FAKE_DEFAULT=default)
+            self.assertTrue(saved["needs_approval"])
+
+    def test_approval_cannot_be_claimed(self):
+        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
+        claim = json.dumps({**saved, "approved": True, "needs_approval": False})
+        self.assertTrue(self.tool("save", stdin=claim, **BY_AGENT)["needs_approval"])
+
+    def test_you_are_told_what_an_agent_does(self):
+        saved = self.add()
+        for command in ("pause", "resume", "remove"):
+            self.tool(command, saved["id"], **BY_AGENT)
+        self.assertEqual([note.split("Claude Code ")[1].split(" a ")[0] for note in self.notes()],
+                         ["paused", "turned on", "removed"])
+
+    def test_a_timer_systemd_refused_is_tried_again(self):
+        saved = self.add()
+        self.tool("pause", saved["id"])
+        (self.fake / "refuse-systemctl").touch()
+        self.assertIn("systemd", self.tool("resume", saved["id"], ok=False)["error"])
+        (self.fake / "refuse-systemctl").unlink()
+        before = len(self.log("systemctl"))
+        self.tool("state")
+        self.assertIn(["--user", "enable", "--now", "agent-scheduler-morning-review.timer"], self.log("systemctl")[before:])
+        self.assertEqual(len(self.units()), 2)
+
     def test_nothing_is_touched_when_nothing_changed(self):
         self.add()
         before = len(self.log("systemctl"))
@@ -170,4 +233,6 @@ class Commands(Sandbox):
         self.add()
         self.tool("uninstall")
         self.assertEqual(self.units(), {})
+        summary = json.loads((self.home / ".local/state/agent-scheduler/summary.json").read_text())
+        self.assertEqual(summary["schedules"][0]["next"], "")
         self.assertEqual(len(self.tool("list")), 1)

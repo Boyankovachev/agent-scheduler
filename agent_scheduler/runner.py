@@ -24,7 +24,8 @@ UNFINISHED = ("starting", "running", "needs_you")
 def run(schedule_id: str, manual: bool = False) -> dict:
     """What a timer calls. Always leaves a run behind that says what happened."""
     s = store.get_schedule(schedule_id)
-    if s["needs_approval"]:
+    if s["needs_approval"] or not s["approved"] and agents.unrestricted(s["agent"], s["permission"]):
+        _hold(s)
         raise schedule.ScheduleError(f"“{s['name']}” is waiting for your approval.")
     record = store.new_run(s, manual=manual)
     try:
@@ -47,6 +48,22 @@ def run(schedule_id: str, manual: bool = False) -> dict:
     elif record["status"] == "running":
         SCHEDULER.start_detached(["follow", record["id"]], f"Follow the agent thread {record['name']}")
     return record
+
+
+def _hold(s: dict) -> None:
+    """Hold back a schedule an agent wrote, that came to bypass permissions since.
+
+    That can happen without anyone touching it, when it follows the user's own
+    settings or default agent and those change.
+    """
+    if s["needs_approval"]:
+        return
+    with store.lock():
+        store.change_schedule(s["id"], needs_approval=True)
+        SCHEDULER.sync(store.list_schedules())
+        summary.write()
+    notify.send("added", f"{s['name']} is on hold",
+                "It would now run without asking for permission. Approve it in the panel first.")
 
 
 def _skip_reason(s: dict, record: dict) -> str:
@@ -152,6 +169,16 @@ def refresh() -> bool:
 
 
 def _apply(record: dict, progress) -> bool:
+    with store.lock():
+        try:
+            record.update(store.get_run(record["id"]))
+        except store.NotFound:
+            return False
+        # Someone else may have seen it finish while we were asking.
+        return record["status"] in UNFINISHED and _save_progress(record, progress)
+
+
+def _save_progress(record: dict, progress) -> bool:
     before = dict(record)
     if progress is None:
         # Removed from the agent's list. The conversation may still exist.
