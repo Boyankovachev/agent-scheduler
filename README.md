@@ -60,6 +60,9 @@ You get a notification for everything an agent adds or changes. A schedule that 
 **What if my computer is off or asleep?**
 Nothing can run then. A missed run starts once when the computer is back, or is skipped if you choose that under *Advanced*.
 
+**Can it run while I'm logged out?**
+Yes, if you turn on *Run while I'm logged out* in the panel. This part is new and hasn't been tested much yet, so check it once before you rely on it.
+
 **What if the previous run is still going?**
 The new one is skipped, and you can see that under *Runs*. You can change this under *Advanced* too. A thread that is waiting for you doesn't count, so one unanswered question never blocks tomorrow's run.
 
