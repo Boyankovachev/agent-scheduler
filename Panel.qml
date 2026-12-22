@@ -13,22 +13,22 @@ Panel {
   ipcTarget: "boyankovachev.agent-scheduler"
   manageIpc: false
 
-  readonly property int waiting: Model.waitingCount(service.schedules, service.runs)
-  readonly property var upcoming: Model.nextUp(service.schedules)
+  readonly property int waiting: Model.waitingCount(backend.schedules, backend.runs)
+  readonly property var upcoming: Model.nextUp(backend.schedules)
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) {
-    service.refresh()
+    backend.refresh()
     if (panel.loadedContent) panel.loadedContent.shown()
   }
 
-  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.Translations { id: words; directory: Qt.resolvedUrl("i18n") }
 
   Service {
-    id: service
-    failedText: strings.t("error.failed")
+    id: backend
+    failedText: words.t("error.failed")
   }
 
   ShellIpc {
@@ -38,7 +38,7 @@ Panel {
     function show(): void { root.open() }
     function hide(): void { root.close() }
     function toggle(): void { root.toggle() }
-    function refresh(): void { service.refresh() }
+    function refresh(): void { backend.refresh() }
   }
 
   BarIconButton {
@@ -49,11 +49,11 @@ Panel {
     active: root.waiting > 0
     dimmed: root.waiting === 0 && !root.upcoming
     tooltipText: {
-      if (root.waiting > 0) return strings.tn("bar.waiting", root.waiting).arg(Commons.I18n.formatNumber(root.waiting))
-      if (!root.upcoming) return strings.t("bar.idle")
-      return strings.t("bar.next")
+      if (root.waiting > 0) return words.tn("bar.waiting", root.waiting).arg(Commons.I18n.formatNumber(root.waiting))
+      if (!root.upcoming) return words.t("bar.idle")
+      return words.t("bar.next")
         .arg(Model.unmarked(root.upcoming.name))
-        .arg(Model.moment(root.upcoming.next, Qt.locale(Commons.I18n.formatLocale), strings.t))
+        .arg(Model.moment(root.upcoming.next, Qt.locale(Commons.I18n.formatLocale), words.t))
     }
     onPressed: root.toggle()
   }
@@ -66,15 +66,15 @@ Panel {
     open: root.opened
     // The file picker is a window of its own: let it have the keyboard, and
     // keep the half-filled form open behind it.
-    yielding: service.picking
+    yielding: backend.picking
     focusTarget: panel.loadedContent ? panel.loadedContent.focusItem : null
     contentWidth: panel.fittedContentWidth(Style.space(460))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(680))
 
     content: View {
       anchors.fill: parent
-      service: service
-      strings: strings
+      service: backend
+      strings: words
       foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
       fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
       onCloseRequested: root.close()
