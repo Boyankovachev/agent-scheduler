@@ -1,0 +1,118 @@
+# Agent Scheduler
+
+**Start AI agent threads on a schedule, and carry on with them whenever you like.** Built for [Omarchy](https://omarchy.org) first.
+
+![The panel: schedules and past runs on the left, the form for editing one on the right](preview.png)
+
+## Why
+
+Some prompts are worth running every day: review what changed yesterday, check for outdated dependencies, sort the notes from last week. You could type them each morning. Or you could find the answer waiting for you.
+
+Agent Scheduler starts a **real thread** in the project folder you choose, at the times you choose. It isn't a log file or a one-off answer: open it, ask a follow-up, and it still knows everything it just did.
+
+- **No app has to be open.** Your system starts the runs, even while you're logged out if you want.
+- **As simple or as precise as you like.** Weekdays at 09:00, three times a day, or a cron expression. You see the next runs as you type.
+- **You decide how each one works.** Its files, model, effort and permissions, all read live from your agent.
+- **It tells you.** You get a notification when a thread finishes, fails, or needs you.
+
+It works with [Claude Code](https://claude.com/claude-code) today. Other agents are [on the list](#to-do).
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/Boyankovachev/agent-scheduler --enable
+```
+
+A calendar icon appears in your bar. You need Omarchy 4.6 or newer, with Claude Code installed and signed in. Everything else (Python and systemd) is already there.
+
+## Your first schedule
+
+1. Click the calendar icon, then **New schedule**.
+2. Give it a name, a project folder, a time and a prompt.
+3. Press **Add schedule**.
+
+That's it. To see it work without waiting, point at the schedule and press ▶.
+
+The first time you use a folder, Claude may not trust it yet. The form tells you, and has a button that opens Claude so you can.
+
+## Carry on with a thread
+
+Open **Runs** and pick one. The buttons open it in your terminal or in the Claude desktop app. It's also in Claude's own list: run `claude --resume` in that folder.
+
+## Let Claude schedule things for you
+
+The repo has a skill that teaches Claude to use your scheduler. It isn't installed unless you do so:
+
+```bash
+mkdir -p ~/.claude/skills && ln -s ~/.config/omarchy/plugins/boyankovachev.agent-scheduler/skills/agent-scheduler ~/.claude/skills/
+```
+
+Then, in any Claude Code thread:
+
+> Schedule this for every weekday at 9.
+
+You get a notification for everything an agent adds or changes. A schedule that would run **without asking for permission** stays off until you approve it in the panel.
+
+## Good to know
+
+**What if my computer is off or asleep?**
+Nothing can run then. A missed run starts once when the computer is back, or is skipped if you choose that under *Advanced*.
+
+**What if the previous run is still going?**
+The new one is skipped, and you can see that under *Runs*. You can change this under *Advanced* too.
+
+**What does it cost?**
+The scheduler is free. Each run uses your Claude plan or API credit just like a thread you start yourself, so a big prompt every hour adds up.
+
+**Which permissions should I pick?**
+Start with *Auto*: Claude works on its own and checks risky steps first. Pick *Plan only* for reviews that should never change anything. *Bypass permissions* lets it do anything while nobody is watching, so keep that for folders where nothing can go wrong.
+
+**What happens when Claude needs permission?**
+The thread waits, and you get a notification that opens it.
+
+**Can it run once, on one date?**
+Not yet. Every schedule repeats until you turn it off.
+
+**Can I use it from the terminal?**
+Yes. Everything the panel does is one command away:
+
+```bash
+~/.config/omarchy/plugins/boyankovachev.agent-scheduler/bin/agent-scheduler --help
+```
+
+**What does it put on my computer?**
+
+| Where | What |
+|---|---|
+| `~/.config/agent-scheduler/` | Your schedules |
+| `~/.local/state/agent-scheduler/` | The last 200 runs, with their copies of attached files |
+| `~/.cache/agent-scheduler/` | The list of models |
+| `~/.config/systemd/user/agent-scheduler*` | One timer per schedule |
+
+It sends nothing anywhere itself. Only your agent goes online.
+
+## Remove it
+
+```bash
+~/.config/omarchy/plugins/boyankovachev.agent-scheduler/bin/agent-scheduler uninstall
+```
+
+```bash
+omarchy plugin remove boyankovachev.agent-scheduler
+```
+
+The first command removes the timers, and has to come first. Your schedules and threads stay, so installing it again picks up where you left off. For a clean slate, delete the first three folders above as well.
+
+## To-do
+
+- [ ] More agents: Codex, OpenCode, Pi, Grok and Antigravity
+- [ ] Runs that happen once, on a date
+- [ ] An MCP server, for apps that can't run commands
+- [ ] macOS and Windows
+- [ ] More languages
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the project fits together and how to add an agent.
+
+[MIT](LICENSE) licensed. Not affiliated with Anthropic or Omarchy.

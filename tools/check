@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Checks that need nothing but Python: the plugin's files, its texts, and what the marketplace asks for."""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(__file__).resolve().parent.parent
+wrong = []
+
+manifest = json.loads((repo / "manifest.json").read_text())
+for field in ("id", "name", "version", "author", "license", "description", "kinds", "entryPoints"):
+    if not manifest.get(field):
+        wrong.append(f"manifest.json: {field} is missing")
+for entry in manifest["entryPoints"].values():
+    if not (repo / entry).is_file():
+        wrong.append(f"manifest.json: {entry} doesn't exist")
+version = re.search(r'__version__ = "(.+)"', (repo / "agent_scheduler/__init__.py").read_text())[1]
+if version != manifest["version"]:
+    wrong.append(f"The version is {manifest['version']} in manifest.json and {version} in agent_scheduler/__init__.py")
+for name in ("README.md", "LICENSE", "preview.png"):
+    if not (repo / name).is_file():
+        wrong.append(f"{name} is missing")
+
+files = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+for name in filter(None, files.split("\0")):
+    if (repo / name).is_symlink():
+        wrong.append(f"{name}: a plugin can't contain links")
+
+texts = json.loads((repo / "i18n/en.json").read_text())
+sources = {path.name: path.read_text() for path in [repo / "Panel.qml", *repo.glob("ui/*")]}
+code = "\n".join(sources.values())
+used = set(re.findall(r'\b(?:strings|words)\.tn?\("([\w.]+)"\s*[,)]', code)) | set(re.findall(r'\bt\("([\w.]+)"\)', code))
+for key in sorted(used - texts.keys()):
+    wrong.append(f"i18n/en.json: {key} is missing")
+# Keys put together at run time start with one of these.
+built = tuple(re.findall(r'\bt\("([\w.]+\.)" \+', code)) + ("effort.", "form.missed.", "form.overlap.", "form.workspace.")
+for key in sorted(k for k in texts if k not in used and not k.startswith(built)):
+    if f'"{key}"' not in code:
+        wrong.append(f"i18n/en.json: {key} isn't used")
+for path in repo.glob("i18n/*.json"):
+    for key in json.loads(path.read_text()):
+        if key not in texts:
+            wrong.append(f"{path.name}: {key} isn't in en.json")
+
+# Names and prompts can hold markup, which Text would otherwise follow.
+for name, source in sources.items():
+    if name.endswith(".qml") and name != "PlainText.qml" and re.search(r"^\s*Text \{", source, re.M):
+        wrong.append(f"ui/{name}: use PlainText instead of Text")
+
+print("\n".join(wrong) or "All good.")
+sys.exit(bool(wrong))

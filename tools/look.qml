@@ -33,7 +33,7 @@ ShellRoot {
     property var runs: [
       { id: "r5", schedule: "deps", name: "Dependency check", folder: "/home/you/Projects/webshop", agent: "claude", status: "needs_you", started: root.at(0, 8, 30), message: "Waiting for permission.", session: "s5" },
       { id: "r4", schedule: "review", name: "Morning review", folder: "/home/you/Projects/webshop", agent: "claude", status: "done", started: root.at(0, 9, 0), message: "", session: "s4" },
-      { id: "r3", schedule: "notes", name: "Weekly notes <img src=x>", folder: "/home/you/Notes", agent: "claude", status: "failed", started: root.at(-1, 17, 0), message: "Claude Code doesn't trust this folder yet.", session: "", fix: "trust" },
+      { id: "r3", schedule: "notes", name: "Weekly notes", folder: "/home/you/Notes", agent: "claude", status: "failed", started: root.at(-1, 17, 0), message: "Claude Code doesn't trust this folder yet.", session: "", fix: "trust" },
       { id: "r2", schedule: "review", name: "Morning review", folder: "/home/you/Projects/webshop", agent: "claude", status: "skipped", started: root.at(-1, 9, 0), message: "The previous run was still going.", session: "" },
       { id: "r1", schedule: "review", name: "Morning review", folder: "/home/you/Projects/webshop", agent: "claude", status: "done", started: root.at(-4, 9, 0), message: "", session: "s1" }
     ]

@@ -1,0 +1,24 @@
+name: Something is broken
+description: A run didn't start, the panel misbehaves, or something surprised you.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: Leave out anything private from your prompts.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: "1. Add a schedule for…"
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does `agent-scheduler doctor` say?
+      description: "Run ~/.config/omarchy/plugins/boyankovachev.agent-scheduler/bin/agent-scheduler doctor"
+      render: text

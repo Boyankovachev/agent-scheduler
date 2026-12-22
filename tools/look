@@ -20,7 +20,7 @@ VIEWS = {
     "new": "view.edit(null)",
     "edit": "view.leaveForm(); view.show('schedules'); view.edit(service.schedules[0])",
     "wrong": "service.problem = {message: \"Claude Code doesn't trust this folder yet, and won't run there until it does.\", fix: 'trust'};"
-             " var s = service.schedules[2]; view.leaveForm(); view.edit(Object.assign({}, s, {when: {type: 'cron', cron: 'bad'}}))",
+             " var s = service.schedules[2]; view.leaveForm(); view.edit(Object.assign({}, s, {name: '<img src=x> &amp; <b>bold</b>', when: {type: 'cron', cron: 'bad'}}))",
     "delete": "service.problem = null; view.leaveForm(); view.perform('delete', service.schedules[0])",
     "empty": "view.doomed = null; service.schedules = []; view.show('schedules')",
 }
