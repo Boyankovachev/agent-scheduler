@@ -28,7 +28,15 @@ tools/look /tmp/look      # pictures of every view, off-screen, with made-up sch
 tools/look /tmp/look catppuccin-latte
 ```
 
-There is nothing to install or build: Python's standard library and QML only. Please keep it that way.
+The plugin has nothing to install or build: Python's standard library and QML only. Please keep it that way.
+
+The desktop app in `app/` is C++ and Qt Quick:
+
+```bash
+app/bin/build
+app/bin/test              # drives the real window without showing it
+AGENT_SCHEDULER_COMMAND=app/tests/fake-engine app/build/agent-scheduler-app   # with made-up schedules
+```
 
 ## How it fits together
 
@@ -48,6 +56,7 @@ Agent thread <──────── own systemd scope <──── agent-sch
 | `agent_scheduler/cli.py` | The commands, for people, agents and the panel |
 | `Panel.qml`, `ui/` | The bar icon and the panel. They work nothing out about dates themselves |
 | `i18n/en.json` | Every text in the panel |
+| `app/` | The desktop app. Like the panel, it only asks `bin/agent-scheduler`, and decides nothing about dates, permissions or agents |
 | `skills/agent-scheduler/` | Teaches agents to use the commands |
 
 Some decisions that look odd until you know why:
@@ -56,12 +65,13 @@ Some decisions that look odd until you know why:
 - **Each launch gets its own systemd scope.** Claude's background service lives as long as whatever started it. Inside our service, systemd would stop every thread with it.
 - **`bgIsolation: none`.** Background threads otherwise move to a git worktree and are listed under that, not under the project.
 - **Attached files are allowed with a `Read(...)` rule, not `--add-dir`.** That needs the folder to be trusted, and loads Claude settings from it.
+- **Conversations are read from Claude's own files.** Claude has no command for it, and the format isn't documented. Only `thread` and `search` depend on it: anything unfamiliar is stepped over, and running and opening threads never needs it.
 - **We never accept anything for the user.** Trusting a folder, Claude's bypass warning and signing in all open the agent itself.
 - **Names and prompts are untrusted text.** In the panel they go through `PlainText`, and to programs as separate arguments, never through a shell.
 
 ## Add a language
 
-Copy `i18n/en.json` to your language's code, such as `i18n/da.json`, and translate the values. Leave out what you're unsure of: it falls back to English.
+Copy `i18n/en.json` to your language's code, such as `i18n/da.json`, and translate the values. Leave out what you're unsure of: it falls back to English. The app has its own texts in `app/src/i18n/en.json`; list a new file there in `app/src/resources.qrc` too.
 
 ## Add an agent
 

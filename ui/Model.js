@@ -123,11 +123,18 @@ function scheduleOf(draft) {
   return s
 }
 
+// Whether the form holds something other than what it was opened with. The
+// prompt's box turns every kind of line ending into its own.
+function changed(draft, before) {
+  const plain = function(d) { return JSON.stringify(Object.assign({}, d, { prompt: d.prompt.replace(/\r\n?/g, "\n") })) }
+  return plain(draft) !== plain(before)
+}
+
 // The buttons of a line, in order. The last one of a schedule is its switch,
-// or the button that approves it.
+// or the one that opens it for approval.
 function scheduleActions(s) {
   if (!s) return []
-  return s.needs_approval ? ["edit", "delete", "approve"] : ["run", "edit", "delete", "switch"]
+  return s.needs_approval ? ["edit", "delete", "review"] : ["run", "edit", "delete", "switch"]
 }
 
 // A problem is only worth fixing on the schedule's latest run.

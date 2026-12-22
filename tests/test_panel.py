@@ -41,7 +41,12 @@ STEPS = [
      "fix trust /home/you/Notes --agent claude"),
     ("one that needs approval can't be run", f"press(['1', 'Down', 'Down', 'Down', 'r']); return [view.row, {LAST}.slice(0, 3)]",
      [2, "fix"]),
-    ("but can be approved", f"press(['Right', 'Right', 'Right', 'Return']); return {LAST}", "approve clean"),
+    ("approving shows the prompt first",
+     f"press(['Right', 'Right', 'Right', 'Return']); return [view.draft.name, {LAST}.slice(0, 7)]",
+     ["Clean up old branches", "preview"]),
+    ("and approves what was read, whatever it says by now",
+     "service.schedules = service.schedules.map(function(s) { return s.id === 'clean' ? Object.assign({}, s, {prompt: 'Other', seen: 'beef'}) : s });"
+     f"press(['Backtab', 'Return']); return [view.editing, {LAST}]", [False, "approve clean --seen f00d undefined"]),
     ("the last line is the logged-out switch", f"press(['Down', 'Down', 'Return']); return {LAST}", "logged-out off"),
 ]
 

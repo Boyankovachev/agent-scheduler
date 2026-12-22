@@ -41,6 +41,25 @@ Open **Runs** and pick one. The buttons open it in your terminal or in the Claud
 
 The desktop app shows a thread in its sidebar, under its folder, once you've opened it there. A thread that is still working or waiting for your answer opens only in the terminal.
 
+## The desktop app
+
+The panel is for quick things. For more room there is an app, a full window on the same schedules:
+
+![The app: runs grouped by day on the left, the conversation of one of them on the right](app/preview.png)
+
+- **Read** what an agent did without opening the thread.
+- **Search** every scheduled conversation, and filter by folder, status, schedule or model.
+- **Look ahead** in a calendar with past and coming runs side by side.
+- **Change** one schedule in a big form, or several at once.
+
+It's optional and already comes with the plugin. This builds it and puts **Agent Scheduler** in your app launcher:
+
+```bash
+~/.config/omarchy/plugins/boyankovachev.agent-scheduler/app/bin/install
+```
+
+Run it again after updating the plugin, so both are the same version. Press `?` in the app for its shortcuts, or [read about them here](app/README.md).
+
 ## Let Claude schedule things for you
 
 The repo has a skill that teaches Claude to use your scheduler. It isn't installed unless you do so:
@@ -98,6 +117,14 @@ It sends nothing anywhere itself. Only your agent goes online.
 
 ## Remove it
 
+If you installed the desktop app, remove that first:
+
+```bash
+~/.config/omarchy/plugins/boyankovachev.agent-scheduler/app/bin/install --remove
+```
+
+Then the plugin:
+
 ```bash
 ~/.config/omarchy/plugins/boyankovachev.agent-scheduler/bin/agent-scheduler uninstall
 ```
@@ -106,7 +133,7 @@ It sends nothing anywhere itself. Only your agent goes online.
 omarchy plugin remove boyankovachev.agent-scheduler
 ```
 
-The first command removes the timers, and has to come first. Your schedules and threads stay, so installing it again picks up where you left off. For a clean slate, delete the first three folders above as well.
+The first of these two removes the timers, so don't swap them. Your schedules and threads stay, so installing it again picks up where you left off. For a clean slate, delete the first three folders above as well.
 
 ## To-do
 

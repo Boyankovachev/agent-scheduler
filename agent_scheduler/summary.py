@@ -23,7 +23,8 @@ def build(timers: bool = True) -> dict:
             described = schedule.describe(s["when"])
         except schedule.ScheduleError as error:
             coming, described = [], str(error)
-        schedules.append({**s, "next": coming[0] if coming else "", "described": described, "last": last.get(s["id"])})
+        schedules.append({**s, "next": coming[0] if coming else "", "described": described, "last": last.get(s["id"]),
+                          "seen": store.fingerprint(s)})
     return {
         "version": 1,
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),

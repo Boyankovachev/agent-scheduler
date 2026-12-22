@@ -49,6 +49,15 @@ class Progress:
     session: str = ""
 
 
+@dataclass
+class Message:
+    """One line of a conversation."""
+
+    role: str  # you, agent, or tool for what the agent did in between
+    text: str
+    at: str = ""
+
+
 class Agent:
     id = ""
     name = ""
@@ -73,6 +82,10 @@ class Agent:
 
     def progress(self, runs: list[dict]) -> dict[str, Progress]:
         """Progress by run id. Leave out runs the agent no longer knows."""
+        raise NotImplementedError
+
+    def thread(self, run: dict) -> list[Message]:
+        """The conversation of a run so far, oldest first. Empty when there's none to read."""
         raise NotImplementedError
 
     def resume_command(self, run: dict, desktop: bool = False) -> list[str]:

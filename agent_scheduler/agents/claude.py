@@ -18,10 +18,15 @@ import time
 from pathlib import Path
 
 from .. import paths, store
-from .base import Agent, AgentError, Launch, Progress, Started
+from .base import Agent, AgentError, Launch, Message, Progress, Started
 
 BACKGROUNDED = re.compile(r"backgrounded · ([0-9a-f]{6,})")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+# Text in your turn that Claude Code put there, such as the output of a slash command.
+NOTE = re.compile(r"<(system-reminder|command-|local-command|task-notification|bash-)")
+# What to say about a tool call, the first of these it has.
+TOOL_ABOUT = ("description", "file_path", "path", "pattern", "query", "url", "command", "skill", "prompt")
 OPTIONS_MAX_AGE = 24 * 60 * 60
 
 PERMISSIONS = [
@@ -232,6 +237,57 @@ class Claude(Agent):
         except ValueError:
             raise AgentError("Claude Code didn't list its sessions.") from None
         return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+
+    # ---- Reading
+
+    def thread(self, run: dict) -> list[Message]:
+        """Read from Claude's own file of the conversation.
+
+        Its format isn't documented and can change, so anything unfamiliar is
+        stepped over and nothing here is needed to run or open a thread.
+        """
+        if not SESSION.match(run.get("session") or ""):
+            return []
+        projects = (Path(run["home"]) if run.get("home") else Path.home() / ".claude") / "projects"
+        found: list[Message] = []
+        for path in projects.glob(f"*/{run['session']}.jsonl"):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as lines:
+                    for line in lines:
+                        # Most of the file is bookkeeping, not worth parsing.
+                        if '"user"' in line or '"assistant"' in line:
+                            found += self._messages(line)
+            except OSError:
+                continue
+            break
+        return found
+
+    @staticmethod
+    def _messages(line: str) -> list[Message]:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            return []
+        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+            return []
+        if entry.get("isSidechain") or entry.get("isMeta") or entry.get("isCompactSummary"):
+            return []  # subagents, and notes Claude writes to itself
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+        role, at = "you" if entry["type"] == "user" else "agent", str(entry.get("timestamp") or "")
+        found = []
+        for block in blocks if isinstance(blocks, list) else []:
+            if not isinstance(block, dict):
+                continue
+            text = str(block.get("text") or "").strip()
+            if block.get("type") == "text" and text and not (role == "you" and NOTE.match(text)):
+                found.append(Message(role, text, at))
+            elif block.get("type") == "tool_use":
+                given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                about = next((str(given[key]) for key in TOOL_ABOUT if given.get(key)), "")
+                found.append(Message("tool", " ".join(f"{block.get('name') or ''} {about}".split())[:300], at))
+        return found
 
     # ---- Continuing
 

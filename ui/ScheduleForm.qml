@@ -10,6 +10,7 @@ Column {
   id: root
 
   property var draft
+  property var original: null  // the saved schedule, null for a new one
   property var service
   property var strings
   property var locale
@@ -23,6 +24,7 @@ Column {
   property int _asked: 0
 
   signal saved()
+  signal approved()
   signal revealRequested(Item item)
   signal fixRequested(string what, string folder, string agent)
 
@@ -129,6 +131,30 @@ Column {
     foreground: root.foreground
     fontFamily: root.fontFamily
     onClicked: root.fixRequested(root.problem.fix, root.draft.folder, root.draft.agent)
+  }
+
+  Column {
+    visible: root.original !== null && root.original.needs_approval === true
+    width: parent.width
+    spacing: Style.spacing.controlGap
+
+    PlainText {
+      width: parent.width
+      text: root.original ? root.strings.t("schedule.waiting").arg(root.original.added_by || root.strings.t("schedule.anAgent")) : ""
+      color: root.urgent
+      wrapMode: Text.WordWrap
+    }
+    Button {
+      bordered: true
+      focusable: true
+      // What is approved is what was saved, not what is typed here.
+      enabled: root.original !== null && !Model.changed(root.draft, Model.draftOf(root.original, root.service.home))
+      opacity: enabled ? 1 : 0.5
+      text: root.strings.t("action.approve")
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      onClicked: root.approved()
+    }
   }
 
   FormField {

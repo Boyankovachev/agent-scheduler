@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -214,6 +215,16 @@ def list_schedules() -> list[dict]:
     return sorted(found, key=lambda s: str(s.get("name", "")).lower())
 
 
+def fingerprint(s: dict) -> str:
+    """Stands for what a schedule does, so approving it covers what was read and nothing else.
+
+    A time wouldn't do: two changes can happen within the same second.
+    """
+    switches = ("enabled", "approved", "needs_approval", "created", "updated")
+    does = {key: value for key, value in s.items() if key not in switches}
+    return hashlib.sha256(json.dumps(does, sort_keys=True).encode()).hexdigest()[:32]
+
+
 def delete_schedule(schedule_id: str) -> None:
     get_schedule(schedule_id)
     _schedule_path(schedule_id).unlink()
@@ -239,8 +250,9 @@ def new_run(of: dict, **fields) -> dict:
             stamp = datetime.fromtimestamp(stamp.timestamp() + 1)
     run = {
         "id": run_id, "schedule": of["id"], "name": of["name"], "folder": of["folder"],
-        "agent": of["agent"], "status": "starting", "started": now(), "ended": "",
-        "message": "", "session": "", "job": "", "home": "", **fields,
+        "agent": of["agent"], "model": of["model"], "effort": of["effort"], "permission": of["permission"],
+        "status": "starting", "started": now(), "ended": "", "message": "",
+        "session": "", "job": "", "home": "", **fields,
     }
     save_run(run)
     return run
