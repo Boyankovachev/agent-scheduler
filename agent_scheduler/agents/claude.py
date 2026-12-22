@@ -164,12 +164,17 @@ class Claude(Agent):
             command += ["--effort", launch.effort]
         if launch.permission:
             command += ["--permission-mode", launch.permission]
+        settings = {}
         if not launch.separate_copy:
             # Background sessions otherwise move to a git worktree, and the
             # thread is then listed under that instead of the folder.
-            command += ["--settings", '{"worktree":{"bgIsolation":"none"}}']
+            settings["worktree"] = {"bgIsolation": "none"}
         if launch.readable:
-            command += ["--add-dir", *launch.readable]
+            # Not --add-dir: that needs the folder trusted, and would also load
+            # any Claude settings in it. Reading is all an attachment needs.
+            settings["permissions"] = {"allow": [self._may_read(path) for path in launch.readable]}
+        if settings:
+            command += ["--settings", json.dumps(settings)]
         command += ["--", launch.prompt]
 
         home = self._home()
@@ -183,9 +188,15 @@ class Claude(Agent):
         return Started(session=str(entry.get("sessionId") or ""), job=job, home=home)
 
     @staticmethod
+    def _may_read(folder: str) -> str:
+        """A permission rule for a folder; a leading // is how Claude writes an absolute path."""
+        escaped = re.sub(r"[][*?!\\]", lambda found: "\\" + found[0], folder)
+        return f"Read(/{escaped}/**)"
+
+    @staticmethod
     def _explain(said: str) -> AgentError:
         lowered = said.lower()
-        if "not trusted" in lowered:
+        if "workspace not trusted" in lowered:
             return AgentError("Claude Code doesn't trust this folder yet.", "trust")
         if "bypass" in lowered:
             return AgentError("Claude Code's bypass mode warning hasn't been accepted yet.", "bypass")

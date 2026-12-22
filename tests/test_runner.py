@@ -1,5 +1,6 @@
 """Runs, from the timer firing to the notification."""
 
+import json
 import os
 from unittest import mock
 
@@ -61,9 +62,14 @@ class Runs(Sandbox):
         self.assertEqual((copies / "notes.md").read_text(), "new")
         self.assertEqual((copies / "notes-2.md").read_text(), "second")
         args = self.launched()[0]["args"]
-        at = args.index("--add-dir")
-        self.assertEqual(args[at + 1:at + 4], [str(copies), str(other), "--"])
+        self.assertNotIn("--add-dir", args)
+        self.assertEqual(json.loads(args[args.index("--settings") + 1])["permissions"],
+                         {"allow": [f"Read(/{copies}/**)", f"Read(/{other}/**)"]})
         self.assertIn(f"- {copies / 'notes.md'} (copy of {notes})", args[-1])
+
+    def test_special_characters_in_a_folder_are_not_patterns(self):
+        rule = agents.AGENTS["claude"]._may_read("/a/b [x]*")
+        self.assertEqual(rule, r"Read(//a/b \[x\]\*/**)")
 
     def test_missing_file_or_folder_fails_and_says_so(self):
         notes = self.home / "notes.md"
