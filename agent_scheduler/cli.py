@@ -1,0 +1,450 @@
+"""The command line tool: what you, your agents, the panel and the timers all use."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from . import __version__, agents, dialogs, notify, paths, runner, schedule, store, summary
+from .agents import AgentError
+from .schedule import ScheduleError
+from .schedulers import SCHEDULER
+from .schedulers.systemd import SchedulerError
+
+PROBLEMS = (AgentError, ScheduleError, SchedulerError, store.NotFound)
+STATUS_WORDS = {"needs_you": "needs you"}
+
+
+def calling_agent() -> str:
+    """The agent running this command, or empty when a person is.
+
+    Agents mark the commands they run. This keeps honest agents to the rules
+    below. It can't stop one that sets out to get around them.
+    """
+    if os.environ.get("CLAUDECODE"):
+        return "Claude Code"
+    return os.environ.get("AI_AGENT", "").split("/")[0][:40]
+
+
+# ---- Changing schedules
+
+
+def commit(raw: dict) -> dict:
+    """Save a schedule and set its timer."""
+    by = calling_agent()
+    new = not raw.get("id")
+    if new:
+        raw = {**raw, "added_by": by}
+    clean = store.validate(raw)
+    chosen = agents.AGENTS.get(agents.default_id() if clean["agent"] == "default" else clean["agent"])
+    # An agent can't grant itself free rein: a person approves that in the panel.
+    clean["needs_approval"] = bool(by and chosen and chosen.unrestricted(clean["permission"]))
+    with store.lock():
+        saved = store.save_schedule(clean)
+        try:
+            SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
+        except SchedulerError:
+            if new:
+                store.delete_schedule(saved["id"])
+            raise
+        summary.write()
+    if by:
+        what = f"{by} added a schedule" if new else f"{by} changed a schedule"
+        body = f"{saved['name']}: {schedule.describe(saved['when'])}"
+        notify.send("added", what, body + (". Approve it in the panel to turn it on." if saved["needs_approval"] else ""))
+    return saved
+
+
+def switch(schedule_id: str, **fields) -> dict:
+    with store.lock():
+        saved = store.change_schedule(schedule_id, **fields)
+        SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
+        summary.write()
+    return saved
+
+
+def when_from(args) -> dict | None:
+    if args.cron:
+        if args.days or args.at:
+            raise ScheduleError("Use either --cron, or --days and --at.")
+        return {"type": "cron", "cron": args.cron}
+    if args.at or args.days:
+        times = [t for value in args.at or [] for t in value.split(",") if t.strip()]
+        return {"type": "simple", "days": schedule.parse_days(args.days or "daily"), "times": times}
+    return None
+
+
+def fields_from(args) -> dict:
+    fields = {k: getattr(args, k) for k in ("name", "folder", "agent", "model", "effort", "permission", "missed",
+                                            "overlap", "workspace") if getattr(args, k) is not None}
+    if args.prompt is not None and args.prompt_file is not None:
+        raise ScheduleError("Use either --prompt or --prompt-file.")
+    if args.prompt is not None:
+        fields["prompt"] = args.prompt
+    elif args.prompt_file is not None:
+        try:
+            fields["prompt"] = sys.stdin.read() if args.prompt_file == "-" else Path(args.prompt_file).expanduser().read_text()
+        except (OSError, UnicodeDecodeError) as error:
+            raise ScheduleError(f"The prompt file can't be read: {error}") from None
+    if args.file is not None:
+        fields["files"] = [f for f in args.file if f]
+    if when := when_from(args):
+        fields["when"] = when
+    return fields
+
+
+def cmd_add(args):
+    fields = fields_from(args)
+    fields.setdefault("folder", os.getcwd())
+    saved = commit(fields)
+    return saved, "\n".join([f"Added “{saved['name']}” ({saved['id']})", *_facts(saved)])
+
+
+def cmd_edit(args):
+    saved = commit({**store.get_schedule(args.id), **fields_from(args)})
+    return saved, "\n".join([f"Changed “{saved['name']}” ({saved['id']})", *_facts(saved)])
+
+
+def _facts(s: dict) -> list[str]:
+    lines = [f"  When    {schedule.describe(s['when'])}", f"  Folder  {s['folder']}"]
+    if s["needs_approval"]:
+        lines.append("  Off until it's approved in the panel, because it runs without asking for permission.")
+    elif not s["enabled"]:
+        lines.append("  Paused")
+    else:
+        coming = schedule.next_runs(s["when"], 1)
+        lines.append(f"  Next    {coming[0]:%a %-d %b %Y %H:%M}" if coming else "  Next    never")
+    try:
+        problem = agents.resolve(s["agent"]).problem(s["folder"], s["permission"])
+    except AgentError as error:
+        problem = {"message": str(error)}
+    if problem:
+        lines.append(f"  Note    {problem['message']}")
+        if problem.get("fix"):
+            lines.append(f"          Settle it with: agent-scheduler fix {problem['fix']} {_shell(s['folder'])}")
+    return lines
+
+
+def _shell(text: str) -> str:
+    return shlex.quote(text)
+
+
+def cmd_save(_args):
+    try:
+        raw = json.load(sys.stdin)
+    except ValueError:
+        raise ScheduleError("That isn't valid JSON.") from None
+    if not isinstance(raw, dict):
+        raise ScheduleError("That isn't a schedule.")
+    saved = commit(raw)
+    return saved, saved["id"]
+
+
+def cmd_pause(args):
+    saved = switch(args.id, enabled=False)
+    return saved, f"Paused “{saved['name']}”."
+
+
+def cmd_resume(args):
+    saved = switch(args.id, enabled=True)
+    note = " It still has to be approved in the panel." if saved["needs_approval"] else ""
+    return saved, f"“{saved['name']}” is on.{note}"
+
+
+def cmd_approve(args):
+    if calling_agent():
+        raise ScheduleError("Only a person can approve a schedule. Do it in the panel.")
+    saved = switch(args.id, needs_approval=False)
+    return saved, f"Approved “{saved['name']}”."
+
+
+def cmd_remove(args):
+    with store.lock():
+        name = store.get_schedule(args.id)["name"]
+        store.delete_schedule(args.id)
+        SCHEDULER.sync(store.list_schedules())
+        summary.write()
+    return {"id": args.id}, f"Removed “{name}”. Its past threads stay in your agent."
+
+
+# ---- Looking
+
+
+def cmd_list(_args):
+    found = summary.build()["schedules"]
+    if not found:
+        return found, "No schedules yet. Add one with: agent-scheduler add --help"
+    lines = []
+    for s in found:
+        state = "needs approval" if s["needs_approval"] else "paused" if not s["enabled"] else ""
+        coming = f"next {datetime.fromisoformat(s['next']):%a %-d %b %H:%M}" if s["next"] else state
+        last = f", last {_status(s['last'])}" if s["last"] else ""
+        lines.append(f"{s['id']:<28} {s['described']:<30} {coming}{last}")
+    return found, "\n".join(lines)
+
+
+def cmd_show(args):
+    s = store.get_schedule(args.id)
+    extra = [f"  {k.capitalize():<11} {s[k] or 'default'}" for k in ("agent", "model", "effort", "permission")]
+    extra += [f"  File        {f}" for f in s["files"]]
+    return s, "\n".join([s["name"], *_facts(s), *extra, "", s["prompt"]])
+
+
+def _status(record: dict) -> str:
+    return STATUS_WORDS.get(record["status"], record["status"])
+
+
+def cmd_runs(args):
+    if runner.refresh():
+        summary.write()
+    found = [r for r in store.list_runs() if not args.id or r["schedule"] == args.id][: args.limit]
+    lines = [f"{r['id']:<46} {_status(r):<10} {r['message']}".rstrip() for r in found]
+    return found, "\n".join(lines) or "No runs yet."
+
+
+def cmd_state(_args):
+    with store.lock():
+        SCHEDULER.sync(store.list_schedules())
+    runner.refresh()
+    found = summary.write()
+    return found, json.dumps(found, ensure_ascii=False)
+
+
+def cmd_options(args):
+    """The agents, models, effort levels and permissions the form offers."""
+    default = agents.default_id()
+    found = {"default": default, "agents": []}
+    for agent in agents.AGENTS.values():
+        if not agent.installed():
+            continue
+        entry = {"id": agent.id, "name": agent.name, "models": [], "permissions": [], "error": ""}
+        try:
+            entry.update(agent.options(refresh=args.refresh))
+        except AgentError as error:
+            entry["error"] = str(error)
+        found["agents"].append(entry)
+    lines = []
+    for agent in found["agents"]:
+        lines.append(agent["name"] + (" (Omarchy default)" if agent["id"] == default else ""))
+        lines += [f"  model {m['id'] or 'default':<28} effort {' '.join(m['efforts']) or '-'}" for m in agent["models"]]
+        lines.append("  permission " + ", ".join(p["id"] or "default" for p in agent["permissions"]))
+    return found, "\n".join(lines) or "No supported agent is installed."
+
+
+def cmd_preview(args):
+    """The next runs of a schedule that isn't saved yet, and what would stop it."""
+    try:
+        raw = json.load(sys.stdin)
+        when = schedule.normalize_when(raw.get("when"))
+    except (ValueError, AttributeError) as error:
+        return {"error": str(error), "next": [], "problem": None}, str(error)
+    coming = [m.isoformat() for m in schedule.next_runs(when, args.count)]
+    problem = None
+    folder = os.path.expanduser(str(raw.get("folder") or ""))
+    try:
+        problem = agents.resolve(str(raw.get("agent") or "")).problem(folder, str(raw.get("permission") or ""))
+    except AgentError as error:
+        problem = {"message": str(error), "fix": error.fix}
+    error = "" if coming else "This never runs: no date matches the cron expression."
+    return {"error": error, "next": coming, "problem": problem}, "\n".join(coming) or error
+
+
+# ---- Running and continuing
+
+
+def cmd_run(args):
+    record = runner.run(args.id, manual=args.now)
+    return record, f"{_status(record)} {record['message']}".strip()
+
+
+def cmd_run_now(args):
+    s = store.get_schedule(args.id)
+    if s["needs_approval"]:
+        raise ScheduleError(f"“{s['name']}” is waiting for your approval.")
+    SCHEDULER.start_detached(["run", args.id, "--now"], f"Run {s['name']} now")
+    return {"id": args.id}, f"Starting “{s['name']}”."
+
+
+def cmd_follow(args):
+    record = runner.follow(args.id)
+    return record, _status(record)
+
+
+def cmd_open(args):
+    record = store.get_run(args.id)
+    if not record["session"]:
+        runner.refresh()
+        record = store.get_run(args.id)
+    if not record["session"]:
+        raise ScheduleError("This run never started a thread, so there's nothing to open.")
+    agent = agents.AGENTS.get(record["agent"])
+    if not agent:
+        raise AgentError(f"“{record['agent']}” isn't supported here.")
+    # A separate copy may be cleaned up later; the folder is where it began.
+    places = (record.get("cwd", ""), record["folder"], str(Path.home()))
+    folder = next(p for p in places if p and os.path.isdir(p))
+    command = agent.resume_command(record, desktop=args.desktop)
+    if args.print:
+        return {"folder": folder, "command": command}, f"cd {_shell(folder)} && " + " ".join(map(_shell, command))
+    _launch(command, folder, terminal=not args.desktop)
+    return {"id": args.id}, "Opened."
+
+
+def cmd_fix(args):
+    """Open the agent so you can settle something only you may: trust, a warning, a login."""
+    folder = os.path.abspath(os.path.expanduser(args.folder))
+    if not os.path.isdir(folder):
+        raise ScheduleError(f"There is no folder at {folder}.")
+    _launch(agents.resolve(args.agent).fix_command(args.what), folder, terminal=True)
+    return {}, "Opened a terminal."
+
+
+def _launch(command: list[str], folder: str, terminal: bool) -> None:
+    if terminal:
+        if launcher := paths.find("omarchy-launch-tui"):
+            command = [launcher, "--app-id=org.omarchy.agent", *command]
+        elif launcher := paths.find("xdg-terminal-exec"):
+            command = [launcher, *command]
+        else:
+            raise ScheduleError("No terminal launcher found. Use “open --print” and run the command yourself.")
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+    environment["PATH"] = paths.search_path()
+    subprocess.Popen(command, cwd=folder, env=environment, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cmd_pick(args):
+    try:
+        found = dialogs.pick(args.folder, "Pick a folder" if args.folder else "Attach files", args.start)
+    except Exception:  # no PyGObject, no portal: typing a path still works
+        raise ScheduleError("The file picker isn't available. Type the path instead.") from None
+    return found, "\n".join(found)
+
+
+# ---- Setup
+
+
+def cmd_logged_out(args):
+    if args.value:
+        if calling_agent():
+            raise ScheduleError("Only a person can change this. Do it in the panel.")
+        SCHEDULER.set_runs_logged_out(args.value == "on")
+        summary.write()
+    on = SCHEDULER.runs_logged_out()
+    return {"loggedOut": on}, f"Runs while you're logged out: {'on' if on else 'off'}"
+
+
+def cmd_doctor(_args):
+    checks = [("systemd user timers", SCHEDULER.available(), "Log in through systemd, or start its user manager.")]
+    default = agents.default_id()
+    for agent in agents.AGENTS.values():
+        checks.append((agent.name, agent.installed(), "Install it and sign in."))
+    if default and default not in agents.AGENTS:
+        checks.append((f"Omarchy's default agent ({default})", False, "Not supported yet. Pick an agent per schedule."))
+    checks.append(("Notifications", bool(paths.find("omarchy-notification-send") or paths.find("notify-send")),
+                   "Install libnotify."))
+    checks.append(("The timers' command", paths.program().is_file(), f"Missing: {paths.program()}"))
+    with store.lock():
+        SCHEDULER.sync(store.list_schedules())
+    lines = [f"{'ok  ' if ok else 'FAIL'} {name}{'' if ok else ': ' + hint}" for name, ok, hint in checks]
+    lines.append(f"     Runs while you're logged out: {'on' if SCHEDULER.runs_logged_out() else 'off'}")
+    return [{"name": n, "ok": ok} for n, ok, _ in checks], "\n".join(lines)
+
+
+def cmd_uninstall(_args):
+    with store.lock():
+        SCHEDULER.sync([])
+    return {}, (f"Removed the timers. Your schedules are still in {paths.config()} and past runs in {paths.state()}. "
+                "Delete those folders if you don't want them.")
+
+
+# ---- Arguments
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="agent-scheduler", description="Start AI agent threads on a schedule.")
+    top.add_argument("--version", action="version", version=f"agent-scheduler {__version__}")
+    commands = top.add_subparsers(dest="command", required=True, metavar="command")
+
+    def command(name, handler, text=None, *arguments):
+        sub = commands.add_parser(name, description=text, **({"help": text} if text else {}))
+        sub.add_argument("--json", action="store_true", help="answer in JSON")
+        sub.set_defaults(handler=handler)
+        for flags, options in arguments:
+            sub.add_argument(*flags, **options)
+        return sub
+
+    def arg(*flags, **options):
+        return flags, options
+
+    schedule_id = arg("id", help="the schedule's id, from “list”")
+    run_id = arg("id", help="the run's id, from “runs”")
+    fields = (
+        arg("--folder", help="project folder the threads appear under (default: this one)"),
+        arg("--days", help="daily, weekdays, weekend, or names like mon,wed,fri (default: daily)"),
+        arg("--at", action="append", metavar="HH:MM", help="time of day, more than once for several"),
+        arg("--cron", help="a cron expression instead of --days and --at, like “0 9 * * 1-5”"),
+        arg("--prompt", help="what the agent should do"),
+        arg("--prompt-file", metavar="PATH", help="read the prompt from a file, or - for standard input"),
+        arg("--file", action="append", metavar="PATH", help="attach a file, more than once for several"),
+        arg("--agent", help="default, or an agent from “options”"),
+        arg("--model", help="a model from “options”"),
+        arg("--effort", help="a reasoning effort from “options”"),
+        arg("--permission", help="a permission mode from “options” (default: auto)"),
+        arg("--missed", choices=store.CHOICES["missed"], help="after the computer was off: run late, or skip"),
+        arg("--overlap", choices=store.CHOICES["overlap"], help="when the previous run is still working"),
+        arg("--workspace", choices=store.CHOICES["workspace"], help="work in the folder, or in a separate git copy"),
+    )
+    command("add", cmd_add, "Add a schedule", arg("--name", required=True), *fields)
+    command("edit", cmd_edit, "Change a schedule", schedule_id, arg("--name"), *fields)
+    command("list", cmd_list, "List the schedules")
+    command("show", cmd_show, "Show one schedule in full", schedule_id)
+    command("pause", cmd_pause, "Stop a schedule without removing it", schedule_id)
+    command("resume", cmd_resume, "Turn a paused schedule on again", schedule_id)
+    command("approve", cmd_approve, "Approve a schedule an agent added", schedule_id)
+    command("remove", cmd_remove, "Remove a schedule", schedule_id)
+    command("run-now", cmd_run_now, "Start a run right now", schedule_id)
+    command("runs", cmd_runs, "List past and current runs", arg("id", nargs="?", help="only this schedule's"),
+            arg("--limit", type=int, default=20))
+    command("open", cmd_open, "Open a run's thread to continue it", run_id,
+            arg("--desktop", action="store_true", help="in the agent's desktop app instead of a terminal"),
+            arg("--print", action="store_true", help="only print the command"))
+    command("options", cmd_options, "List agents, models, effort levels and permissions",
+            arg("--refresh", action="store_true", help="ask the agents again"))
+    command("fix", cmd_fix, "Open the agent to trust a folder, accept a warning or sign in",
+            arg("what", choices=("trust", "bypass", "login")), arg("folder", nargs="?", default="."),
+            arg("--agent", default="default"))
+    command("logged-out", cmd_logged_out, "Show or set whether schedules run while you're logged out",
+            arg("value", nargs="?", choices=("on", "off")))
+    command("doctor", cmd_doctor, "Check that everything needed is here")
+    command("uninstall", cmd_uninstall, "Remove the timers, before removing the plugin")
+    # For the timers and the panel.
+    command("run", cmd_run, None, schedule_id, arg("--now", action="store_true"))
+    command("follow", cmd_follow, None, run_id)
+    command("save", cmd_save, None)
+    command("state", cmd_state, None)
+    command("preview", cmd_preview, None, arg("--count", type=int, default=3))
+    command("pick", cmd_pick, None, arg("--folder", action="store_true"), arg("--start", default=""))
+    return top
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        value, text = args.handler(args)
+    except PROBLEMS as error:
+        if args.json:
+            print(json.dumps({"error": str(error)}, ensure_ascii=False))
+        else:
+            print(f"agent-scheduler: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    print(json.dumps(value, ensure_ascii=False) if args.json else text)
+    return 0

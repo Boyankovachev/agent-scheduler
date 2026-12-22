@@ -1,0 +1,286 @@
+"""Claude Code.
+
+Runs are background sessions (`claude --bg`), not `claude -p`: Claude leaves
+`-p` sessions out of its resume list, and a scheduled thread has to look like
+one you started yourself.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .. import paths, store
+from .base import Agent, AgentError, Launch, Progress, Started
+
+BACKGROUNDED = re.compile(r"backgrounded · ([0-9a-f]{6,})")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+OPTIONS_MAX_AGE = 24 * 60 * 60
+
+PERMISSIONS = [
+    {"id": "", "name": "My Claude settings"},
+    {"id": "auto", "name": "Auto"},
+    {"id": "acceptEdits", "name": "Accept edits"},
+    {"id": "plan", "name": "Plan only"},
+    {"id": "manual", "name": "Ask every time"},
+    {"id": "dontAsk", "name": "Deny instead of asking"},
+    {"id": "bypassPermissions", "name": "Bypass permissions"},
+]
+
+STATUS = {
+    "working": "running",
+    "blocked": "needs_you",
+    "done": "done",
+    "failed": "failed",
+    "stopped": "stopped",
+}
+
+
+class Claude(Agent):
+    id = "claude"
+    name = "Claude Code"
+
+    # ---- What's available
+
+    def installed(self) -> bool:
+        return paths.find("claude") is not None
+
+    def options(self, refresh: bool = False) -> dict:
+        saved_at = paths.cache() / "claude.json"
+        version = self._run(["--version"], timeout=20).stdout.strip()
+        # Accounts can differ in the models they offer.
+        key = {"version": version, "home": self._home()}
+        saved = store.read_json(saved_at) or {}
+        fresh = saved.get("key") == key and time.time() - saved.get("at", 0) < OPTIONS_MAX_AGE
+        if fresh and not refresh:
+            return {"models": saved["models"], "permissions": PERMISSIONS}
+        models = self._ask_models()
+        store.write_json(saved_at, {"key": key, "at": time.time(), "models": models})
+        return {"models": models, "permissions": PERMISSIONS}
+
+    def _ask_models(self) -> list[dict]:
+        """Claude's own model list.
+
+        This is the handshake an editor does when it starts Claude. No prompt
+        follows it, so it costs nothing and leaves no session behind.
+        """
+        request = {"type": "control_request", "request_id": "1", "request": {"subtype": "initialize"}}
+        process = subprocess.Popen(
+            [self._program(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+             "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, env=self._env(self._home()), cwd=Path.home(),
+        )
+        timer = threading.Timer(30, process.kill)
+        timer.start()
+        try:
+            process.stdin.write(json.dumps(request) + "\n")
+            process.stdin.flush()
+            for line in process.stdout:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(message, dict) and message.get("type") == "control_response":
+                    found = ((message.get("response") or {}).get("response") or {}).get("models")
+                    return [self._model(m) for m in found or [] if isinstance(m, dict) and m.get("value")]
+        except OSError:
+            pass
+        finally:
+            timer.cancel()
+            process.kill()
+            process.wait()
+        raise AgentError("Claude Code didn't list its models. Try running claude in a terminal once.")
+
+    @staticmethod
+    def _model(raw: dict) -> dict:
+        levels = raw.get("supportedEffortLevels") if raw.get("supportsEffort") else []
+        return {
+            # "default" follows whatever Claude is set to, which is sending no model at all.
+            "id": "" if raw["value"] == "default" else str(raw["value"]),
+            "name": str(raw.get("displayName") or raw["value"]),
+            "detail": str(raw.get("description") or ""),
+            "efforts": [str(level) for level in levels or []],
+            "auto": bool(raw.get("supportsAutoMode")),
+        }
+
+    def problem(self, folder: str, permission: str) -> dict | None:
+        if permission == "bypassPermissions" and not self._accepted_bypass():
+            return {"message": "Claude Code shows a warning about bypass mode that you have to accept once.",
+                    "fix": "bypass"}
+        if folder and os.path.isdir(folder) and self._trusts(folder) is False:
+            return {"message": "Claude Code doesn't trust this folder yet, and won't run there until it does.",
+                    "fix": "trust"}
+        return None
+
+    def _config_file(self, name: str) -> dict:
+        home = self._home()
+        if name == ".claude.json":
+            found = store.read_json(Path(home) / name if home else Path.home() / name)
+        else:
+            found = store.read_json((Path(home) if home else Path.home() / ".claude") / name)
+        return found if isinstance(found, dict) else {}
+
+    def _accepted_bypass(self) -> bool:
+        return self._config_file("settings.json").get("skipDangerousModePermissionPrompt") is True
+
+    def _trusts(self, folder: str) -> bool | None:
+        """True, False, or None when only Claude can tell.
+
+        This reads Claude's own notes, only to warn early. Claude decides
+        again when a run starts.
+        """
+        projects = self._config_file(".claude.json").get("projects")
+        if not isinstance(projects, dict):
+            return None
+        trusted = {p for p, v in projects.items() if isinstance(v, dict) and v.get("hasTrustDialogAccepted")}
+        here = Path(os.path.realpath(folder))
+        places = [here, *here.parents]
+        for place in places:
+            if str(place) in trusted:
+                return True if place == here or (place / ".git").exists() else None
+            if (place / ".git").exists():
+                return False  # a repository needs trust of its own
+        return False
+
+    def unrestricted(self, permission: str) -> bool:
+        if not permission:
+            rules = self._config_file("settings.json").get("permissions")
+            permission = str(rules.get("defaultMode") or "") if isinstance(rules, dict) else ""
+        return permission == "bypassPermissions"
+
+    # ---- Running
+
+    def start(self, launch: Launch) -> Started:
+        command = ["--bg", "--name", launch.title]
+        if launch.model:
+            command += ["--model", launch.model]
+        if launch.effort:
+            command += ["--effort", launch.effort]
+        if launch.permission:
+            command += ["--permission-mode", launch.permission]
+        if not launch.separate_copy:
+            # Background sessions otherwise move to a git worktree, and the
+            # thread is then listed under that instead of the folder.
+            command += ["--settings", '{"worktree":{"bgIsolation":"none"}}']
+        if launch.readable:
+            command += ["--add-dir", *launch.readable]
+        command += ["--", launch.prompt]
+
+        home = self._home()
+        done = self._run(command, timeout=120, cwd=launch.folder, home=home, scope=launch.title)
+        said = ANSI.sub("", f"{done.stdout}\n{done.stderr}").strip()
+        found = BACKGROUNDED.search(said)
+        if done.returncode != 0 or not found:
+            raise self._explain(said)
+        job = found[1]
+        entry = next((e for e in self._list(home) if e.get("id") == job), {})
+        return Started(session=str(entry.get("sessionId") or ""), job=job, home=home)
+
+    @staticmethod
+    def _explain(said: str) -> AgentError:
+        lowered = said.lower()
+        if "not trusted" in lowered:
+            return AgentError("Claude Code doesn't trust this folder yet.", "trust")
+        if "bypass" in lowered:
+            return AgentError("Claude Code's bypass mode warning hasn't been accepted yet.", "bypass")
+        if "log in" in lowered or "login" in lowered or "logged in" in lowered:
+            return AgentError("Claude Code is signed out.", "login")
+        last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), "")
+        return AgentError(f"Claude Code didn't start: {last[:300]}" if last else "Claude Code didn't start.")
+
+    def progress(self, runs: list[dict]) -> dict[str, Progress]:
+        found: dict[str, Progress] = {}
+        for home in {run.get("home", "") for run in runs}:
+            entries = {e.get("id"): e for e in self._list(home)}
+            for run in runs:
+                entry = entries.get(run.get("job"))
+                if run.get("home", "") == home and entry:
+                    found[run["id"]] = Progress(
+                        status=STATUS.get(str(entry.get("state")), "running"),
+                        message=str(entry.get("waitingFor") or ""),
+                        folder=str(entry.get("cwd") or ""),
+                        session=str(entry.get("sessionId") or ""),
+                    )
+        return found
+
+    def _list(self, home: str) -> list[dict]:
+        done = self._run(["agents", "--json", "--all"], timeout=30, home=home)
+        try:
+            found = json.loads(done.stdout)
+        except ValueError:
+            raise AgentError("Claude Code didn't list its sessions.") from None
+        return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+
+    # ---- Continuing
+
+    def resume_command(self, run: dict, desktop: bool = False) -> list[str]:
+        account = [f"{key}={value}" for key, value in self._account(run.get("home", "")).items()]
+        return ["env", *account, self._program(), *(["--desktop"] if desktop else []), "--resume", run["session"]]
+
+    def fix_command(self, fix: str) -> list[str]:
+        if fix == "bypass":
+            return [self._program(), "--permission-mode", "bypassPermissions"]
+        return [self._program()]
+
+    # ---- Plumbing
+
+    @staticmethod
+    def _program() -> str:
+        found = paths.find("claude")
+        if not found:
+            raise AgentError("Claude Code isn't installed.")
+        return found
+
+    @staticmethod
+    def _home() -> str:
+        """The config folder of the active account, empty for the usual ~/.claude."""
+        if os.environ.get("CLAUDE_CONFIG_DIR"):
+            return os.environ["CLAUDE_CONFIG_DIR"]
+        command = paths.find("omarchy-agent-account-home")
+        if not command:
+            return ""
+        try:
+            return subprocess.run([command, "claude"], capture_output=True, text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    @staticmethod
+    def _account(home: str) -> dict:
+        """Pin an account, so a thread is found again after you switch to another.
+
+        Omarchy's `claude` picks the active account unless this says otherwise,
+        and an empty value means the main one.
+        """
+        return {"OMARCHY_AGENT_CLAUDE_HOME": home, **({"CLAUDE_CONFIG_DIR": home} if home else {})}
+
+    @staticmethod
+    def _env(home: str) -> dict:
+        # Started from inside a Claude session (someone testing a schedule), its
+        # markers would make this look like a child session and hide the thread.
+        kept = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+        kept.pop("AI_AGENT", None)
+        return {**kept, "PATH": paths.search_path(), **Claude._account(home)}
+
+    def _run(self, arguments: list[str], timeout: int, cwd: str | None = None, home: str | None = None,
+             scope: str = ""):
+        command = [self._program(), *arguments]
+        home = self._home() if home is None else home
+        if scope and (systemd_run := paths.find("systemd-run")):
+            # Claude's background service starts with the first session and
+            # hosts later ones too. In a scope of its own it outlives this run;
+            # inside ours, systemd would stop every session along with us.
+            command = [systemd_run, "--user", "--scope", "--collect", "--quiet",
+                       "--description", f"Agent thread: {scope}", "--", *command]
+        try:
+            return subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=cwd,
+                                  env=self._env(home), stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise AgentError("Claude Code took too long to answer.") from None
+        except OSError as error:
+            raise AgentError(f"Claude Code couldn't be started: {error.strerror}.") from None

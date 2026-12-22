@@ -138,7 +138,7 @@ def parse_time(text: str) -> tuple[int, int]:
 def normalize_when(when: dict) -> dict:
     """Check a schedule's `when` and return it in the one shape we store."""
     if not isinstance(when, dict):
-        raise ScheduleError("The schedule has no times.")
+        raise ScheduleError("Say when it runs: days and times, or a cron expression.")
     kind = when.get("type")
     if kind == "cron":
         expression = " ".join(str(when.get("cron", "")).split())
@@ -152,7 +152,7 @@ def normalize_when(when: dict) -> dict:
         if not times:
             raise ScheduleError("Add at least one time.")
         return {"type": "simple", "days": days, "times": times}
-    raise ScheduleError("The schedule needs days and times, or a cron expression.")
+    raise ScheduleError("Say when it runs: days and times, or a cron expression.")
 
 
 def _weekday(value) -> int:
