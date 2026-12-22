@@ -1,6 +1,7 @@
 """The commands, and what they do to the timers."""
 
 import json
+from datetime import date, timedelta
 
 from tests.support import Sandbox
 
@@ -237,6 +238,53 @@ class Commands(Sandbox):
         self.assertEqual(calls(), ["stop", "--desktop", "--desktop"])
         (self.fake / "open-elsewhere").touch()
         self.assertIn("already open", self.tool("open", run, "--desktop", ok=False)["error"])
+
+    def converse(self, session, *entries):
+        folder = self.home / ".claude/projects/-project"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{session}.jsonl").write_text("\n".join(["not json", *map(json.dumps, entries)]))
+
+    def test_thread_and_search(self):
+        saved = self.add()
+        self.tool("run", saved["id"], "--now")
+        run = self.tool("runs")[0]
+        self.assertEqual((run["model"], run["permission"]), ("", "auto"))
+        self.assertEqual(self.tool("thread", run["id"]), [], "no file yet")
+        self.converse(run["session"],
+            {"type": "user", "timestamp": "T1", "message": {"content": "Look <b>around</b>"}},
+            {"type": "user", "isMeta": True, "message": {"content": "hidden"}},
+            {"type": "user", "message": {"content": "<system-reminder>hidden</system-reminder>"}},
+            {"type": "assistant", "isSidechain": True, "message": {"content": [{"type": "text", "text": "hidden"}]}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "thinking", "thinking": "hidden"},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/a/notes.md"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "hidden"}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "Two  dependencies\nare OLD."}]}},
+            {"type": "assistant", "message": None}, {"type": "user"}, ["assistant"])
+        self.assertEqual([(m["role"], m["text"]) for m in self.tool("thread", run["id"])], [
+            ("you", "Look <b>around</b>"), ("tool", "Read /a/notes.md"), ("agent", "Two  dependencies\nare OLD.")])
+        self.assertEqual(len(self.tool("thread", run["id"], "--limit", "1")), 1)
+        self.assertEqual(self.tool("search", "old dependencies"), [{"id": run["id"], "line": "Two dependencies are OLD."}])
+        self.assertEqual(self.tool("search", "morning"), [{"id": run["id"], "line": ""}])
+        self.assertEqual(len(self.tool("search", "morning around")), 1, "part name, part conversation")
+        for absent in ("hidden", "notes.md", "morning nothing", "  "):
+            self.assertEqual(self.tool("search", absent), [], absent)
+
+    def test_upcoming(self):
+        self.add("--days", "daily", "--at", "00:00")
+        busy = self.tool("add", "--name", "Busy", "--cron", "* * * * *", "--prompt", "x")
+        paused = self.tool("add", "--name", "Off", "--cron", "* * * * *", "--prompt", "x")
+        self.tool("pause", paused["id"])
+        start = date.today() + timedelta(days=3)
+        found = self.tool("upcoming", "--start", start.isoformat(), "--days", "2")
+        self.assertEqual({f["name"] for f in found}, {"Morning review", "Busy"})
+        self.assertEqual({f["day"] for f in found}, {start.isoformat(), (start + timedelta(days=1)).isoformat()})
+        most = max(f["count"] for f in found if f["schedule"] == busy["id"])
+        self.assertGreaterEqual(most, 23 * 60)
+        self.assertTrue(all(len(f["times"]) <= 3 for f in found))
+        past = date.today() - timedelta(days=7)
+        self.assertEqual(self.tool("upcoming", "--start", past.isoformat(), "--days", "7"), [])
+        self.assertIn("YYYY-MM-DD", self.tool("upcoming", "--start", "soon", ok=False)["error"])
 
     def test_summary_for_the_panel(self):
         saved = self.add()

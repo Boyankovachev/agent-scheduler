@@ -8,17 +8,18 @@ import os
 import shlex
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import __version__, agents, dialogs, notify, paths, runner, schedule, store, summary
 from .agents import AgentError
 from .schedule import ScheduleError
 from .schedulers import SCHEDULER
-from .schedulers.systemd import SchedulerError
+from .schedulers.systemd import SchedulerError, active
 
 PROBLEMS = (AgentError, ScheduleError, SchedulerError, store.NotFound)
 STATUS_WORDS = {"needs_you": "needs you"}
+SHOWN_TIMES = 3
 
 
 def calling_agent() -> str:
@@ -232,6 +233,66 @@ def cmd_runs(args):
     return found, "\n".join(lines) or "No runs yet."
 
 
+def _thread(record: dict) -> list[agents.Message]:
+    agent = agents.AGENTS.get(record["agent"])
+    return agent.thread(record) if agent and record.get("session") else []
+
+
+def cmd_thread(args):
+    found = _thread(store.get_run(args.id))[-args.limit:]
+    who = {"you": "You", "agent": "Agent", "tool": "  ·"}
+    text = "\n\n".join(f"{who[m.role]}: {m.text}" if m.role != "tool" else f"  · {m.text}" for m in found)
+    return [vars(m) for m in found], text or "There's no conversation to show."
+
+
+def cmd_search(args):
+    """Runs whose name, folder or conversation has every word, each with the line that shows it."""
+    words = args.text.lower().split()
+    found = []
+    for record in store.list_runs() if words else []:
+        facts = f"{record['name']} {record['folder']}".lower()
+        left = [word for word in words if word not in facts]
+        line = ""
+        if left:
+            said = [m.text for m in _thread(record) if m.role != "tool"]
+            whole = "\n".join(said).lower()
+            if not all(word in whole for word in left):
+                continue
+            line = _around(next(text for text in said if left[0] in text.lower()), left[0])
+        found.append({"id": record["id"], "line": line})
+    return found, "\n".join(f"{f['id']:<46} {f['line']}".rstrip() for f in found) or "Nothing found."
+
+
+def _around(text: str, word: str, width: int = 140) -> str:
+    """One line of the text with the word in it."""
+    text = " ".join(text.split())
+    start = max(0, text.lower().find(word) - width // 3)
+    return ("…" if start else "") + text[start:start + width] + ("…" if start + width < len(text) else "")
+
+
+def cmd_upcoming(args):
+    """Coming runs by day. A busy day lists its first few times and how many there are."""
+    now = datetime.now().astimezone()
+    try:
+        first = max(date.fromisoformat(args.start), now.date()) if args.start else now.date()
+        last = (date.fromisoformat(args.start) if args.start else now.date()) + timedelta(days=args.days)
+    except (ValueError, OverflowError):
+        raise ScheduleError("Give the first day as YYYY-MM-DD.") from None
+    found = []
+    for s in filter(active, store.list_schedules()):
+        day = first
+        while day < last:
+            times = [m for m in schedule.runs_on(s["when"], day) if m > now]
+            if times:
+                found.append({"schedule": s["id"], "name": s["name"], "day": day.isoformat(), "count": len(times),
+                              "times": [m.isoformat() for m in times[:SHOWN_TIMES]]})
+            day += timedelta(days=1)
+    found.sort(key=lambda entry: entry["times"][0])
+    lines = [f"{datetime.fromisoformat(f['times'][0]):%a %-d %b %H:%M}  {f['name']}"
+             + (f" ({f['count']} times that day)" if f["count"] > 1 else "") for f in found]
+    return found, "\n".join(lines) or "Nothing is coming up."
+
+
 def cmd_state(_args):
     with store.lock():
         SCHEDULER.sync(store.list_schedules())
@@ -395,6 +456,13 @@ def cmd_uninstall(_args):
 # ---- Arguments
 
 
+def _positive(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= 1000:
+        raise argparse.ArgumentTypeError("use a number from 1 to 1000")
+    return value
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="agent-scheduler", description="Start AI agent threads on a schedule.")
     top.add_argument("--version", action="version", version=f"agent-scheduler {__version__}")
@@ -440,6 +508,11 @@ def parser() -> argparse.ArgumentParser:
     command("run-now", cmd_run_now, "Start a run right now", schedule_id)
     command("runs", cmd_runs, "List past and current runs", arg("id", nargs="?", help="only this schedule's"),
             arg("--limit", type=int, default=20))
+    command("thread", cmd_thread, "Read a run's conversation", run_id, arg("--limit", type=_positive, default=500))
+    command("search", cmd_search, "Find runs by name, folder or what was said", arg("text"))
+    command("upcoming", cmd_upcoming, "List the coming runs, day by day",
+            arg("--start", default="", metavar="YYYY-MM-DD", help="first day (default: today)"),
+            arg("--days", type=_positive, default=7))
     command("open", cmd_open, "Open a run's thread to continue it", run_id,
             arg("--desktop", action="store_true", help="in the agent's desktop app instead of a terminal"),
             arg("--print", action="store_true", help="only print the command"))

@@ -56,6 +56,7 @@ Some decisions that look odd until you know why:
 - **Each launch gets its own systemd scope.** Claude's background service lives as long as whatever started it. Inside our service, systemd would stop every thread with it.
 - **`bgIsolation: none`.** Background threads otherwise move to a git worktree and are listed under that, not under the project.
 - **Attached files are allowed with a `Read(...)` rule, not `--add-dir`.** That needs the folder to be trusted, and loads Claude settings from it.
+- **Conversations are read from Claude's own files.** Claude has no command for it, and the format isn't documented. Only `thread` and `search` depend on it: anything unfamiliar is stepped over, and running and opening threads never needs it.
 - **We never accept anything for the user.** Trusting a folder, Claude's bypass warning and signing in all open the agent itself.
 - **Names and prompts are untrusted text.** In the panel they go through `PlainText`, and to programs as separate arguments, never through a shell.
 

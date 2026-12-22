@@ -239,8 +239,9 @@ def new_run(of: dict, **fields) -> dict:
             stamp = datetime.fromtimestamp(stamp.timestamp() + 1)
     run = {
         "id": run_id, "schedule": of["id"], "name": of["name"], "folder": of["folder"],
-        "agent": of["agent"], "status": "starting", "started": now(), "ended": "",
-        "message": "", "session": "", "job": "", "home": "", **fields,
+        "agent": of["agent"], "model": of["model"], "effort": of["effort"], "permission": of["permission"],
+        "status": "starting", "started": now(), "ended": "", "message": "",
+        "session": "", "job": "", "home": "", **fields,
     }
     save_run(run)
     return run

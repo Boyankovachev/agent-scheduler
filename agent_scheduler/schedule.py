@@ -211,6 +211,20 @@ def previous_run(when: dict, before: datetime | None = None) -> datetime | None:
     return runs[0] if runs else None
 
 
+def runs_on(when: dict, day: date) -> list[datetime]:
+    """Every run time of one day."""
+    return sorted(_on(rules_for(when), day))
+
+
+def _on(rules: list[Rule], day: date) -> set[datetime]:
+    return {
+        moment
+        for rule in rules if rule.matches_date(day)
+        for hour in rule.hours for minute in rule.minutes
+        if (moment := _real(day, hour, minute)) is not None
+    }
+
+
 def _local(moment: datetime | None) -> datetime:
     return (moment or datetime.now()).astimezone()
 
@@ -221,12 +235,7 @@ def _runs(when: dict, count: int, origin: datetime, forward: bool) -> list[datet
     day = origin.date()
     empty_days = 0
     while empty_days < SEARCH_DAYS:
-        moments = {
-            moment
-            for rule in rules if rule.matches_date(day)
-            for hour in rule.hours for minute in rule.minutes
-            if (moment := _real(day, hour, minute)) is not None
-        }
+        moments = _on(rules, day)
         for moment in sorted(moments, reverse=not forward):
             if (moment > origin) if forward else (moment <= origin):
                 found.append(moment)
