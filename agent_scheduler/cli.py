@@ -313,10 +313,13 @@ def cmd_open(args):
     # A separate copy may be cleaned up later; the folder is where it began.
     places = (record.get("cwd", ""), record["folder"], str(Path.home()))
     folder = next(p for p in places if p and os.path.isdir(p))
+    if args.desktop and not args.print:
+        agent.open_desktop(record, folder)
+        return {"id": args.id}, "Opened."
     command = agent.resume_command(record, desktop=args.desktop)
     if args.print:
         return {"folder": folder, "command": command}, f"cd {_shell(folder)} && " + " ".join(map(_shell, command))
-    _launch(command, folder, terminal=not args.desktop)
+    _launch(command, folder)
     return {"id": args.id}, "Opened."
 
 
@@ -325,18 +328,18 @@ def cmd_fix(args):
     folder = os.path.abspath(os.path.expanduser(args.folder))
     if not os.path.isdir(folder):
         raise ScheduleError(f"There is no folder at {folder}.")
-    _launch(agents.resolve(args.agent).fix_command(args.what), folder, terminal=True)
+    _launch(agents.resolve(args.agent).fix_command(args.what), folder)
     return {}, "Opened a terminal."
 
 
-def _launch(command: list[str], folder: str, terminal: bool) -> None:
-    if terminal:
-        if launcher := paths.find("omarchy-launch-tui"):
-            command = [launcher, "--app-id=org.omarchy.agent", *command]
-        elif launcher := paths.find("xdg-terminal-exec"):
-            command = [launcher, *command]
-        else:
-            raise ScheduleError("No terminal launcher found. Use “open --print” and run the command yourself.")
+def _launch(command: list[str], folder: str) -> None:
+    """Open a terminal with this command in it."""
+    if launcher := paths.find("omarchy-launch-tui"):
+        command = [launcher, "--app-id=org.omarchy.agent", *command]
+    elif launcher := paths.find("xdg-terminal-exec"):
+        command = [launcher, *command]
+    else:
+        raise ScheduleError("No terminal launcher found. Use “open --print” and run the command yourself.")
     environment = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
     environment["PATH"] = paths.search_path()
     subprocess.Popen(command, cwd=folder, env=environment, start_new_session=True, stdin=subprocess.DEVNULL,

@@ -39,6 +39,8 @@ The first time you use a folder, Claude may not trust it yet. The form tells you
 
 Open **Runs** and pick one. The buttons open it in your terminal or in the Claude desktop app. It's also in Claude's own list: run `claude --resume` in that folder.
 
+The desktop app shows a thread in its sidebar, under its folder, once you've opened it there. A thread that is still working or waiting for your answer opens only in the terminal.
+
 ## Let Claude schedule things for you
 
 The repo has a skill that teaches Claude to use your scheduler. It isn't installed unless you do so:

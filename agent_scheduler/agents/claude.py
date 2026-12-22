@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import pty
 import re
+import select
 import subprocess
 import threading
 import time
@@ -235,7 +237,76 @@ class Claude(Agent):
 
     def resume_command(self, run: dict, desktop: bool = False) -> list[str]:
         account = [f"{key}={value}" for key, value in self._account(run.get("home", "")).items()]
-        return ["env", *account, self._program(), *(["--desktop"] if desktop else []), "--resume", run["session"]]
+        if desktop:
+            arguments = ["--desktop", "--resume", run["session"]]
+        elif self._held(self._entry(run)):
+            arguments = ["attach", run["job"]]
+        else:
+            arguments = ["--resume", run["session"]]
+        return ["env", *account, self._program(), *arguments]
+
+    def open_desktop(self, run: dict, folder: str) -> None:
+        entry = self._entry(run)
+        if entry.get("state") == "working":
+            raise AgentError("This thread is still working. Open it in a terminal, or wait until it's done.")
+        if entry.get("state") == "blocked":
+            raise AgentError("This thread is waiting for your answer. Open it in a terminal to reply.")
+        if self._held(entry):
+            # Claude keeps a finished thread loaded for a while, and won't hand
+            # it over until it's let go. The conversation is kept.
+            self._run(["stop", run["job"]], timeout=30, home=run.get("home", ""))
+        code, said = self._in_terminal(["--desktop", "--resume", run["session"]], folder, run.get("home", ""), timeout=30)
+        if code == 0:
+            return
+        if "open in another terminal" in said:
+            raise AgentError("This thread is already open, in the Claude app or in a terminal.")
+        last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), "")
+        raise AgentError(f"The Claude app didn't open: {last[:300]}" if last else "The Claude app didn't open.")
+
+    def _entry(self, run: dict) -> dict:
+        """What Claude says about a run's thread now, empty when it can't tell."""
+        try:
+            return next((e for e in self._list(run.get("home", "")) if run.get("job") and e.get("id") == run["job"]), {})
+        except AgentError:
+            return {}
+
+    @staticmethod
+    def _held(entry: dict) -> bool:
+        """Whether Claude's background service has the thread open, so `--resume` would be refused."""
+        return bool(entry.get("pid")) or entry.get("state") in ("working", "blocked")
+
+    def _in_terminal(self, arguments: list[str], folder: str, home: str, timeout: int) -> tuple[int, str]:
+        """Run Claude where it insists on a terminal without showing one."""
+        ours, theirs = pty.openpty()
+        try:
+            process = subprocess.Popen([self._program(), *arguments], cwd=folder, start_new_session=True,
+                                       stdin=theirs, stdout=theirs, stderr=theirs,
+                                       env={"TERM": "xterm-256color", **self._env(home)})
+        except OSError as error:
+            os.close(ours)
+            raise AgentError(f"Claude Code couldn't be started: {error.strerror}.") from None
+        finally:
+            os.close(theirs)
+        said, until = b"", time.monotonic() + timeout
+        try:
+            while (left := until - time.monotonic()) > 0:
+                if not select.select([ours], [], [], left)[0]:
+                    break
+                try:
+                    data = os.read(ours, 4096)
+                except OSError:  # Linux's way of saying the other end is closed
+                    break
+                if not data:
+                    break
+                said += data
+            code = process.wait(timeout=max(1, until - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise AgentError("Claude Code took too long to answer.") from None
+        finally:
+            os.close(ours)
+        return code, ANSI.sub("", said.decode(errors="replace")).strip()
 
     def fix_command(self, fix: str) -> list[str]:
         if fix == "bypass":

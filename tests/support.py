@@ -44,6 +44,20 @@ elif args[:1] == ["--bg"]:
     listed.append({"id": job, "sessionId": job + "-session", "name": args[2], "cwd": os.getcwd(), "state": "working"})
     sessions.write_text(json.dumps(listed))
     print("backgrounded \u00b7 " + job + " \u00b7 " + args[2])
+elif args[:1] == ["stop"]:
+    for entry in listed:
+        if entry["id"] == args[1]:
+            entry.pop("pid", None)
+    sessions.write_text(json.dumps(listed))
+elif args[:1] == ["--desktop"]:
+    # The real one refuses in the same three cases.
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit("--desktop opens the Claude Desktop app and can't run non-interactively")
+    if any(entry["sessionId"] == args[2] and entry.get("pid") for entry in listed):
+        sys.exit("That session is running in the background")
+    if (fake / "open-elsewhere").exists():
+        sys.exit("Session " + args[2] + " is open in another terminal. Run /desktop there instead.")
+    print("Opening session " + args[2] + " in Claude Desktop")
 '''
 
 FAKE_LOG = r'''

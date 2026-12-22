@@ -76,6 +76,11 @@ class Agent:
         raise NotImplementedError
 
     def resume_command(self, run: dict, desktop: bool = False) -> list[str]:
+        """The command that continues a run's thread in a terminal, or in the agent's desktop app."""
+        raise NotImplementedError
+
+    def open_desktop(self, run: dict, folder: str) -> None:
+        """Open a run's thread in the agent's desktop app, or say why that didn't work."""
         raise NotImplementedError
 
     def fix_command(self, fix: str) -> list[str]:

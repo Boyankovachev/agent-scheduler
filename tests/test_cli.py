@@ -211,9 +211,32 @@ class Commands(Sandbox):
         run = self.tool("runs")[0]
         shown = self.tool("open", run["id"], "--print")
         self.assertEqual(shown["folder"], str(self.project))
-        self.assertEqual(shown["command"][-2:], ["--resume", "00000001-session"])
+        self.assertEqual(shown["command"][-2:], ["attach", "00000001"], "still working, so join it")
+        self.sessions(state="done", pid=123)
+        self.assertEqual(self.tool("open", run["id"], "--print")["command"][-2:], ["attach", "00000001"])
+        self.sessions(pid=None)
+        self.assertEqual(self.tool("open", run["id"], "--print")["command"][-2:], ["--resume", "00000001-session"])
         self.assertEqual(self.tool("open", run["id"], "--print", "--desktop")["command"][-3:],
                          ["--desktop", "--resume", "00000001-session"])
+
+    def test_open_in_the_desktop_app(self):
+        saved = self.add()
+        self.tool("run", saved["id"], "--now")
+        run = self.tool("runs")[0]["id"]
+        calls = lambda: [c["args"][0] for c in self.log("claude") if c["args"][0] in ("stop", "--desktop")]
+        # Opening would cut these off, so it says so and leaves them alone.
+        self.assertIn("still working", self.tool("open", run, "--desktop", ok=False)["error"])
+        self.sessions(state="blocked")
+        self.assertIn("waiting for your answer", self.tool("open", run, "--desktop", ok=False)["error"])
+        self.assertEqual(calls(), [])
+        # Claude keeps a finished thread loaded, and only opens it once let go.
+        self.sessions(state="done", pid=123)
+        self.tool("open", run, "--desktop")
+        self.assertEqual(calls(), ["stop", "--desktop"])
+        self.tool("open", run, "--desktop")
+        self.assertEqual(calls(), ["stop", "--desktop", "--desktop"])
+        (self.fake / "open-elsewhere").touch()
+        self.assertIn("already open", self.tool("open", run, "--desktop", ok=False)["error"])
 
     def test_summary_for_the_panel(self):
         saved = self.add()
