@@ -4,23 +4,131 @@ set -euo pipefail
 # Puts the app in the launcher, or takes it out again with --remove. It builds
 # outside the repo: this may be the installed plugin, which has to stay
 # unchanged for `omarchy plugin update` to work.
+#
+# Someone else's file can have one of these names, so only a file that is still
+# exactly what we installed is ever replaced or removed.
 root="$(cd "$(dirname "$0")/.." && pwd)"
-build="${XDG_CACHE_HOME:-$HOME/.cache}/agent-scheduler-app"
-prefix="$HOME/.local"
+build="${XDG_CACHE_HOME:-${HOME:?}/.cache}/agent-scheduler-app"
+prefix="${HOME:?}/.local"
+record="$prefix/share/agent-scheduler-app/installed"
+
+binary=bin/agent-scheduler-app
+launcher=share/applications/agent-scheduler-app.desktop
+icon=share/icons/hicolor/scalable/apps/agent-scheduler-app.svg
+license=share/licenses/agent-scheduler-app/LICENSE
+files=("$binary" "$launcher" "$icon" "$license")
+
+# The list of what was installed. Its first line shows that the list is ours.
+mark="# Written by Agent Scheduler's app/bin/install. It lists what that installed."
+
+# A line of the record: what is in file $1, installed as $2.
+line() { echo "$(sha256sum <"$1" | cut -d' ' -f1) $2"; }
+
+plain() { [[ -f "$1" && ! -L "$1" ]]; }
+record_ours() { plain "$record" && [[ "$(head -n1 "$record" | tr -d '\0')" == "$mark" ]]; }
+
+if record_ours; then
+  known="$(<"$record")"
+else
+  # Version 0.2.0 kept no record. These files were the same for everyone.
+  known="b9a41ca2be7ffce56827edf89b7acb645cb0be57d035f111ace3c17f2c0e950f $launcher
+3c3582665de5e8e608e9eec7f79a801f6a5e697070e0e13a19f8888e4f86bc45 $icon
+658e2c5f92ff0ead2a2fce4f57e5542fd4141a6717548f400284d53442912dd6 $license"
+fi
+
+present() { [[ -e "$prefix/$1" || -L "$prefix/$1" ]]; }
+ours() { plain "$prefix/$1" && grep -qxF -- "$(line "$prefix/$1" "$1")" <<<"$known"; }
+
+# The program of 0.2.0 was built on each computer, so it has no one checksum.
+# It's ours if it is this app, next to the other three files of that version.
+if ! record_ours && ours "$launcher" && ours "$icon" && ours "$license" && plain "$prefix/$binary" &&
+  [[ "$(head -c4 "$prefix/$binary" | tail -c3 | tr -d '\0')" == ELF ]] &&
+  LC_ALL=C grep -qaF AGENT_SCHEDULER_COMMAND "$prefix/$binary"; then
+  known+=$'\n'"$(line "$prefix/$binary" "$binary")"
+fi
+
+stop_if_taken() {
+  local file taken=()
+  for file in "${files[@]}"; do
+    if present "$file" && ! ours "$file"; then taken+=("$prefix/$file"); fi
+  done
+  if [[ -e "$record" || -L "$record" ]] && ! record_ours; then taken+=("$record"); fi
+  ((${#taken[@]})) || return 0
+  echo "Nothing was installed. These files aren't from this installer, or were changed since:" >&2
+  printf '  %s\n' "${taken[@]}" >&2
+  echo "Move or delete them, then run this again." >&2
+  exit 1
+}
+
+# Replaces $2 with a copy of $1 in one go, so stopping halfway leaves the old one.
+partial=""
+put() {
+  mkdir -p "$(dirname "$2")"
+  partial="$(mktemp "$2.XXXXXX")"
+  cp --preserve=mode "$1" "$partial"
+  mv -fT "$partial" "$2"
+  partial=""
+}
+
+stage=""
+clean_up() {
+  if [[ -n "$partial" ]]; then rm -f "${partial:?}"; fi
+  if [[ -n "$stage" ]]; then rm -rf "${stage:?}"; fi
+}
 
 case "${1:-}" in
 "")
+  if [[ -L "$build" ]]; then
+    echo "Nothing was installed. $build is a link, and building there would change what it points to." >&2
+    exit 1
+  fi
+  stop_if_taken
   cmake -S "$root" -B "$build" --fresh -DCMAKE_BUILD_TYPE=Release >/dev/null
   cmake --build "$build" --target agent-scheduler-app -j"$(nproc)"
-  cmake --install "$build" --prefix "$prefix" >/dev/null
+
+  trap clean_up EXIT
+  stage="$(mktemp -d "$build/stage.XXXXXX")"
+  cmake --install "$build" --prefix "$stage" >/dev/null
+  {
+    echo "$mark"
+    for file in "${files[@]}"; do line "$stage/$file" "$file"; done
+  } >"$stage/new"
+  # Both versions count as ours until the last file is in place, so this can
+  # be run again if it stops halfway.
+  printf '%s\n' "$known" | cat "$stage/new" - >"$stage/both"
+
+  stop_if_taken
+  put "$stage/both" "$record"
+  for file in "${files[@]}"; do put "$stage/$file" "$prefix/$file"; done
+  put "$stage/new" "$record"
   echo "Agent Scheduler is in your app launcher."
   ;;
 --remove)
-  rm -rf "$build" "$prefix/share/licenses/agent-scheduler-app"
-  rm -f "$prefix/bin/agent-scheduler-app" \
-    "$prefix/share/applications/agent-scheduler-app.desktop" \
-    "$prefix/share/icons/hicolor/scalable/apps/agent-scheduler-app.svg"
-  echo "The app is removed. The plugin and your schedules stay."
+  kept=()
+  for file in "${files[@]}"; do
+    if ours "$file"; then
+      rm -f "${prefix:?}/${file:?}"
+    elif present "$file"; then
+      kept+=("$prefix/$file")
+    fi
+  done
+  if record_ours; then
+    rm -f "${record:?}"
+  elif [[ -e "$record" || -L "$record" ]]; then
+    kept+=("$record")
+  fi
+  if [[ ! -L "$build" ]]; then rm -rf "${build:?}"; fi
+  for folder in "$(dirname "$record")" "$prefix/$(dirname "$license")"; do
+    if [[ -d "$folder" && ! -L "$folder" ]]; then rmdir --ignore-fail-on-non-empty "$folder"; fi
+  done
+  if ((${#kept[@]})); then
+    echo "These files were left alone. They aren't from this installer, or were changed since:"
+    printf '  %s\n' "${kept[@]}"
+    echo "Delete them yourself if you don't want them. Anything else of the app is removed."
+  else
+    echo "The app is removed."
+  fi
+  echo "The plugin and your schedules stay."
   ;;
 *)
   echo "Usage: install [--remove]" >&2
