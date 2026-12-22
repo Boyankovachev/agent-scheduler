@@ -50,6 +50,8 @@ def commit(fields: dict) -> dict:
         free = agents.unrestricted(clean["agent"], clean["permission"])
         clean["approved"] = not by and not (free and before and before["needs_approval"])
         clean["needs_approval"] = free and not clean["approved"]
+        if before:
+            SCHEDULER.check({**clean, "id": before["id"]})
         saved = store.save_schedule(clean)
         try:
             SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
@@ -84,6 +86,7 @@ def switch(schedule_id: str, **fields) -> dict:
         if fields.get("enabled") and calling_agent() and agents.unrestricted(s["agent"], s["permission"]):
             # Turning it back on is as good as adding it.
             fields.update(approved=False, needs_approval=True)
+        SCHEDULER.check({**s, **fields})
         saved = store.change_schedule(schedule_id, **fields)
         SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
         summary.write()
@@ -139,6 +142,8 @@ def _facts(s: dict) -> list[str]:
         lines.append("  Off until it's approved in the panel, because it runs without asking for permission.")
     elif not s["enabled"]:
         lines.append("  Paused")
+    elif reason := SCHEDULER.blocked(s):
+        lines.append(f"  Won't run. {reason}")
     else:
         coming = schedule.next_runs(s["when"], 1)
         lines.append(f"  Next    {coming[0]:%a %-d %b %Y %H:%M}" if coming else "  Next    never")
@@ -168,10 +173,21 @@ def cmd_save(_args):
     return saved, saved["id"]
 
 
+def _left(*names: str) -> str:
+    """What to say about units that stay, because we didn't make them."""
+    said = ""
+    for name in filter(set(SCHEDULER.not_ours()).__contains__, names):
+        said += f"\nLeft {paths.systemd_units() / name} alone, because Agent Scheduler didn't make it."
+        if name.endswith(".timer"):
+            said += f" To turn it off, and remove it if it is a link: systemctl --user disable --now {_shell(name)}"
+    return said
+
+
 def cmd_pause(args):
     saved = switch(args.id, enabled=False)
     _tell(f"{calling_agent()} paused a schedule", saved)
-    return saved, f"Paused “{saved['name']}”."
+    left = _left(SCHEDULER.timer(args.id))
+    return {**saved, "left": left}, f"Paused “{saved['name']}”.{left}"
 
 
 def cmd_resume(args):
@@ -199,7 +215,8 @@ def cmd_remove(args):
         SCHEDULER.sync(store.list_schedules())
         summary.write()
     _tell(f"{calling_agent()} removed a schedule", {**gone, "needs_approval": False})
-    return {"id": args.id}, f"Removed “{gone['name']}”. Its past threads stay in your agent."
+    left = _left(SCHEDULER.timer(args.id))
+    return {"id": args.id, "left": left}, f"Removed “{gone['name']}”. Its past threads stay in your agent.{left}"
 
 
 # ---- Looking
@@ -211,7 +228,8 @@ def cmd_list(_args):
         return found, "No schedules yet. Add one with: agent-scheduler add --help"
     lines = []
     for s in found:
-        state = "needs approval" if s["needs_approval"] else "paused" if not s["enabled"] else ""
+        state = ("needs approval" if s["needs_approval"] else "paused" if not s["enabled"]
+                 else f"won't run: {s['blocked']}" if s["blocked"] else "")
         coming = f"next {datetime.fromisoformat(s['next']):%a %-d %b %H:%M}" if s["next"] else state
         last = f", last {_status(s['last'])}" if s["last"] else ""
         lines.append(f"{s['id']:<28} {s['described']:<30} {coming}{last}")
@@ -283,7 +301,9 @@ def cmd_upcoming(args):
     except (ValueError, OverflowError):
         raise ScheduleError("Give the first day as YYYY-MM-DD.") from None
     found = []
-    for s in filter(active, store.list_schedules()):
+    for s in store.list_schedules():
+        if not active(s) or SCHEDULER.blocked(s):
+            continue
         day = first
         while day < last:
             times = [m for m in schedule.runs_on(s["when"], day) if m > now]
@@ -444,6 +464,8 @@ def cmd_doctor(_args):
     checks.append(("The timers' command", paths.program().is_file(), f"Missing: {paths.program()}"))
     with store.lock():
         SCHEDULER.sync(store.list_schedules())
+        checks += [(f"The timer of “{s['name']}”", False, reason)
+                   for s in store.list_schedules() if (reason := SCHEDULER.blocked(s))]
     lines = [f"{'ok  ' if ok else 'FAIL'} {name}{'' if ok else ': ' + hint}" for name, ok, hint in checks]
     lines.append(f"     Runs while you're logged out: {'on' if SCHEDULER.runs_logged_out() else 'off'}")
     return [{"name": n, "ok": ok} for n, ok, _ in checks], "\n".join(lines)
@@ -453,8 +475,9 @@ def cmd_uninstall(_args):
     with store.lock():
         SCHEDULER.sync([])
         summary.write(timers=False)
-    return {}, (f"Removed the timers. Your schedules are still in {paths.config()} and past runs in {paths.state()}. "
-                "Delete those folders if you don't want them.")
+    left = _left(*SCHEDULER.not_ours())
+    return {"left": left}, (f"Removed the timers. Your schedules are still in {paths.config()} and past runs in {paths.state()}. "
+                f"Delete those folders if you don't want them.{left}")
 
 
 # ---- Arguments

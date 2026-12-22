@@ -12,6 +12,7 @@
   "schedule.facts": "%1 · %2",
   "schedule.next": "Next %1",
   "schedule.off": "Off",
+  "schedule.blocked": "Won't run: %1",
   "schedule.addedBy": "· Added by %1",
   "schedule.anAgent": "An agent",
   "schedule.waiting": "%1 added this, and it may do anything without asking. Read the prompt before you approve it.",

@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from unittest import mock
 
 from tests.support import Sandbox
@@ -166,7 +167,8 @@ class Runs(Sandbox):
         record = self.start(self.make())
         self.sessions(state="blocked", waitingFor="permission prompt")
         steps = iter([lambda: None, lambda: self.sessions(state="working"), lambda: self.sessions(state="done")])
-        with mock.patch("agent_scheduler.runner.time.sleep", lambda _s: next(steps)()):
+        # Only the runner's own waiting: subprocess sleeps too when the computer is busy.
+        with mock.patch("agent_scheduler.runner.time", mock.Mock(wraps=time, sleep=lambda _s: next(steps)())):
             finished = runner.follow(record["id"])
         self.assertEqual(finished["status"], "done")
         self.assertTrue(finished["ended"])

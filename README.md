@@ -111,7 +111,11 @@ Yes. Everything the panel does is one command away:
 | `~/.config/agent-scheduler/` | Your schedules |
 | `~/.local/state/agent-scheduler/` | The last 200 runs, with their copies of attached files |
 | `~/.cache/agent-scheduler/` | The list of models |
+| `~/.cache/agent-scheduler-app/` | The desktop app's build, if you install it. Removing the app deletes this folder |
 | `~/.config/systemd/user/agent-scheduler*` | One timer per schedule |
+| `~/.local/` | The desktop app, if you install it: the program, its launcher, icon and license, and a list of those files |
+
+It never replaces or removes a file it didn't make, even one with the same name. It tells you about it instead.
 
 It sends nothing anywhere itself. Only your agent goes online.
 

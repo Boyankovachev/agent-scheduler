@@ -1,11 +1,19 @@
 """The commands, and what they do to the timers."""
 
 import json
+import os
+import unittest
 from datetime import date, timedelta
+from unittest import mock
 
 from tests.support import Sandbox
+from agent_scheduler.schedulers import systemd
 
 BY_AGENT = {"CLAUDECODE": "1"}
+
+
+def no_space():
+    raise OSError("No space left on device")
 
 
 class Commands(Sandbox):
@@ -119,6 +127,223 @@ class Commands(Sandbox):
         self.tool("state")
         self.assertIn(["--user", "enable", "--now", "agent-scheduler-morning-review.timer"], self.log("systemctl")[before:])
         self.assertEqual(len(self.units()), 2)
+
+    def test_units_we_did_not_write_are_left_alone(self):
+        folder = self.home / ".config/systemd/user"
+        folder.mkdir(parents=True)
+        (self.home / "dotfile").write_text("# Mine\n")
+        (folder / "agent-scheduler-mine.timer").write_text("# Mine\n")
+        (folder / "agent-scheduler-linked.timer").symlink_to(self.home / "dotfile")
+        before = self.units()
+        saved = self.add()
+        # Someone's own timer, that began as a copy of ours.
+        copied = self.units()["agent-scheduler-morning-review.timer"]
+        (folder / "agent-scheduler-copy.timer").write_text(copied)
+        before["agent-scheduler-copy.timer"] = copied
+        self.tool("remove", saved["id"])
+        self.tool("uninstall")
+        self.assertEqual(self.units(), before)
+        self.assertNotIn("mine", json.dumps(self.log("systemctl")))
+        self.assertNotIn("linked", json.dumps(self.log("systemctl")))
+
+    def test_a_name_that_is_taken_is_not_overwritten(self):
+        folder = self.home / ".config/systemd/user"
+        folder.mkdir(parents=True)
+        (self.home / "dotfile").write_text("# Mine\n")
+        for name in ("agent-scheduler-morning-review.timer", "agent-scheduler@.service"):
+            for link in (False, True):
+                with self.subTest(name, link=link):
+                    unit = folder / name
+                    if link:
+                        unit.symlink_to(self.home / "dotfile")
+                    else:
+                        unit.write_text("# Mine\n")
+                    before = self.units()
+                    self.assertIn(str(unit), self.add(ok=False)["error"])
+                    self.assertEqual((self.units(), self.tool("list")), (before, []))
+                    self.assertEqual((self.home / "dotfile").read_text(), "# Mine\n")
+                    unit.unlink()
+
+    def linked(self, saved):
+        """Move a schedule's timer elsewhere and link to it, as people do with their dotfiles."""
+        unit = self.home / f".config/systemd/user/agent-scheduler-{saved['id']}.timer"
+        unit.rename(self.home / "dotfile")
+        unit.symlink_to(self.home / "dotfile")
+        return unit
+
+    def test_a_paused_schedule_does_not_run_even_if_its_timer_stays(self):
+        first = self.add()
+        self.add()
+        unit = self.linked(first)
+        self.assertIn(f"disable --now {unit.name}", self.tool("pause", first["id"])["left"])
+        self.assertTrue(unit.is_symlink())
+        self.assertIn("turned off", self.tool("run", first["id"], ok=False)["error"])
+        self.assertEqual(self.launched(), [])
+        # Nor is it put on hold, when it would now run without asking.
+        path = self.home / f".config/agent-scheduler/schedules/{first['id']}.json"
+        saved = json.loads(path.read_text())
+        path.write_text(json.dumps({**saved, "permission": "bypassPermissions", "approved": False}))
+        self.assertIn("turned off", self.tool("run", first["id"], ok=False)["error"])
+        self.assertEqual((self.tool("show", first["id"])["needs_approval"], self.notes()), (False, []))
+        path.write_text(json.dumps(saved))
+        self.tool("run", first["id"], "--now")
+        self.assertEqual(len(self.launched()), 1)
+
+    def test_a_taken_name_only_stops_the_schedule_that_needs_it(self):
+        first, second = self.add(), self.add()
+        unit = self.linked(first)
+        self.tool("edit", first["id"], "--prompt", "Look elsewhere")  # the linked timer still says the same
+        self.assertEqual(self.shown(), {first["id"]: True, second["id"]: True})
+        self.assertIn(str(unit), self.tool("edit", first["id"], "--at", "17:00", ok=False)["error"])
+        self.assertEqual(self.tool("show", first["id"])["when"], first["when"])
+        unit.write_text("# Mine\n")
+        self.tool("state")
+        self.assertEqual(self.shown(), {first["id"]: False, second["id"]: True})
+        self.assertEqual({f["schedule"] for f in self.tool("upcoming")}, {second["id"]})
+        refused = self.tool("run", first["id"])
+        self.assertEqual((refused["status"], self.launched()), ("failed", []))
+        self.assertIn(str(unit), refused["message"])
+        self.assertEqual(len(self.notes()), 1)
+        self.tool("edit", second["id"], "--at", "17:00")
+        self.assertIn("17:00:00", self.units()["agent-scheduler-morning-review-2.timer"])
+        self.tool("state")
+        self.assertEqual([c["name"] for c in self.tool("doctor") if not c["ok"] and "timer" in c["name"]],
+                         ["The timer of “Morning review”"])
+        self.tool("pause", second["id"])
+        self.assertNotIn("agent-scheduler-morning-review-2.timer", self.units())
+        self.assertIn("agent-scheduler@.service", self.units())
+        self.assertIn(str(unit), self.tool("remove", first["id"])["left"])
+        self.assertTrue(unit.is_symlink())
+        self.assertEqual(self.tool("remove", second["id"])["left"], "")
+
+    def shown(self):
+        """Which schedules the panel shows a next run for."""
+        found = json.loads((self.home / ".local/state/agent-scheduler/summary.json").read_text())
+        self.assertTrue(all(bool(s["next"]) != bool(s["blocked"]) for s in found["schedules"]))
+        return {s["id"]: bool(s["next"]) for s in found["schedules"]}
+
+    def test_a_refused_resume_stays_paused(self):
+        saved = self.add()
+        self.tool("pause", saved["id"])
+        (self.home / ".config/systemd/user/agent-scheduler@.service").write_text("# Mine\n")
+        self.assertIn("@.service", self.tool("resume", saved["id"], ok=False)["error"])
+        self.assertFalse(self.tool("show", saved["id"])["enabled"])
+
+    def test_a_linked_timer_gets_its_service_back(self):
+        self.linked(self.add())
+        self.tool("uninstall")
+        self.assertNotIn("agent-scheduler@.service", self.units())
+        self.tool("state")
+        self.assertIn("agent-scheduler@.service", self.units())
+
+    def test_someone_elses_service_survives_systemd_failing(self):
+        service = self.home / ".config/systemd/user/agent-scheduler@.service"
+        saved = self.add()
+        service.write_text("# Mine\n")
+        (self.fake / "refuse-systemctl").write_text("daemon-reload")
+        self.tool("pause", saved["id"], ok=False)
+        self.assertEqual(service.read_text(), "# Mine\n")
+
+    def test_timers_stop_while_their_service_is_someone_elses(self):
+        saved = self.add()
+        service = self.home / ".config/systemd/user/agent-scheduler@.service"
+        service.write_text("# Mine\n")
+        self.tool("state")
+        self.assertEqual(self.units(), {service.name: "# Mine\n"})
+        self.assertEqual(self.shown(), {saved["id"]: False})
+        service.unlink()
+        self.tool("state")
+        self.assertEqual((len(self.units()), self.shown()), (2, {saved["id"]: True}))
+
+    def test_one_damaged_schedule_does_not_stop_the_others(self):
+        good, bad = self.add(), self.add()
+        path = self.home / f".config/agent-scheduler/schedules/{bad['id']}.json"
+        path.write_text(json.dumps({**bad, "when": {"type": "cron", "cron": "bad"}}))
+        self.assertEqual({s["id"]: bool(s["next"]) for s in self.tool("list")}, {good["id"]: True, bad["id"]: False})
+        self.assertEqual(self.tool("run", good["id"])["status"], "running")
+        self.assertIn("follow", json.dumps(self.log("systemd-run")))
+
+    def read_only(self, name):
+        folder = self.home / name
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        return folder
+
+    def started_again(self, before):
+        """Whether the next look at the panel turns the timer back on."""
+        self.tool("state")
+        return ["--user", "enable", "--now", "agent-scheduler-morning-review.timer"] in self.log("systemctl")[before:]
+
+    @unittest.skipIf(os.getuid() == 0, "root can write anywhere")
+    def test_a_removal_that_stops_halfway_is_settled_later(self):
+        self.add()
+        units = self.read_only(".config/systemd/user")
+        self.assertIn("couldn't be changed", self.tool("uninstall", ok=False)["error"])
+        units.chmod(0o700)
+        self.assertTrue(self.started_again(len(self.log("systemctl"))))
+
+    def test_an_edit_that_is_killed_is_settled_later(self):
+        saved = self.add()
+        for change in (["--at", "17:00"], ["--prompt", "Look elsewhere"]):
+            with self.subTest(change):
+                (self.fake / "kill-systemctl").write_text("stop")
+                self.assertRaises(ValueError, self.tool, "edit", saved["id"], *change, ok=None)
+                (self.fake / "kill-systemctl").unlink()
+                self.assertTrue(self.started_again(len(self.log("systemctl"))))
+
+    @unittest.skipIf(os.getuid() == 0, "root can write anywhere")
+    def test_stamps_that_cannot_be_removed(self):
+        saved = self.add()
+        self.read_only(".local/share/systemd/timers")
+        self.tool("edit", saved["id"], "--at", "17:00")
+        (self.fake / "refuse-systemctl").touch()
+        self.assertIn("systemd", self.tool("edit", saved["id"], "--at", "18:00", ok=False)["error"])
+        (self.fake / "refuse-systemctl").unlink()
+        self.assertTrue(self.started_again(len(self.log("systemctl"))))
+
+    def test_a_failed_write_is_tried_again(self):
+        saved = self.add()
+        self.tool("pause", saved["id"])
+        schedules = [{**saved, "enabled": True}]
+        write = systemd._write
+        with mock.patch.object(systemd, "_write", lambda path, text: write(path, text) if path.suffix == ".timer" else no_space()):
+            self.assertRaises(systemd.SchedulerError, systemd.Systemd().sync, schedules)
+        self.assertEqual(self.units(), {})
+        before = len(self.log("systemctl"))
+        systemd.Systemd().sync(schedules)
+        self.assertIn(["--user", "enable", "--now", "agent-scheduler-morning-review.timer"], self.log("systemctl")[before:])
+
+    def test_an_interrupted_start_is_tried_again(self):
+        saved = self.add()
+        self.tool("pause", saved["id"])
+        with mock.patch.object(systemd.Systemd, "_start", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, systemd.Systemd().sync, [{**saved, "enabled": True}])
+        self.assertEqual(self.units(), {})
+
+    def test_a_linked_timer_systemd_refused_is_tried_again(self):
+        saved = self.add()
+        unit = self.linked(saved)
+        (self.fake / "refuse-systemctl").touch()
+        self.tool("edit", saved["id"], "--prompt", "Look elsewhere", ok=False)
+        (self.fake / "refuse-systemctl").unlink()
+        before = len(self.log("systemctl"))
+        self.tool("state")
+        self.assertIn(["--user", "enable", "--now", unit.name], self.log("systemctl")[before:])
+        self.assertTrue(unit.is_symlink())
+
+    def test_uninstall_says_what_it_leaves(self):
+        self.add()
+        service = self.home / ".config/systemd/user/agent-scheduler@.service"
+        service.write_text("# Mine\n")
+        self.assertIn(str(service), self.tool("uninstall")["left"])
+        self.assertEqual(list(self.units()), [service.name])
+
+    def test_a_stamp_is_not_written_through_a_link(self):
+        stamp = self.home / ".local/share/systemd/timers/stamp-agent-scheduler-morning-review.timer"
+        stamp.parent.mkdir(parents=True)
+        stamp.symlink_to(self.home / "elsewhere")
+        self.add()
+        self.assertFalse((self.home / "elsewhere").exists())
 
     def test_nothing_is_touched_when_nothing_changed(self):
         self.add()

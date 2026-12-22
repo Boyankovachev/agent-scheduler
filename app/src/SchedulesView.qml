@@ -121,10 +121,18 @@ Item {
                             opacity: line.modelData.enabled ? 1 : 0.6
                             Txt { Layout.fillWidth: true; text: line.modelData.name; font.bold: true; font.pixelSize: theme.textSize + 2; elide: Text.ElideRight }
                             Txt { Layout.fillWidth: true; text: words.when(line.modelData.when) + " · " + words.path(line.modelData.folder); dim: true; elide: Text.ElideRight }
+                            Txt {
+                                visible: !!line.modelData.blocked
+                                Layout.fillWidth: true
+                                text: qsTr("Won't run: %1").arg(line.modelData.blocked || "")
+                                color: theme.colors.red
+                                wrapMode: Text.Wrap
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Txt {
+                                    visible: text !== ""
                                     text: line.waits ? qsTr("Waiting for your approval") : !line.modelData.enabled ? qsTr("Off")
                                         : line.modelData.next ? qsTr("Next %1").arg(words.moment(line.modelData.next)) : ""
                                     dim: true

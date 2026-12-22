@@ -106,12 +106,22 @@ CursorSurface {
       wrapMode: Text.WordWrap
     }
 
+    PlainText {
+      visible: !root.waiting && !!root.schedule.blocked
+      width: parent.width - Style.space(6)
+      text: root.view.strings.t("schedule.blocked").arg(root.schedule.blocked || "")
+      color: root.view.urgent
+      font.pixelSize: Style.font.bodySmall
+      wrapMode: Text.Wrap
+    }
+
     Row {
       visible: !root.waiting
       width: parent.width - Style.space(6)
       spacing: Style.spacing.md
 
       PlainText {
+        visible: !root.schedule.blocked
         text: root.schedule.next
           ? root.view.strings.t("schedule.next").arg(Model.moment(root.schedule.next, root.view.locale, root.view.strings.t))
           : root.view.strings.t("schedule.off")

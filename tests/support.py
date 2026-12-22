@@ -65,8 +65,12 @@ import json, os, subprocess, sys
 name = os.path.basename(sys.argv[0])
 with open(os.path.join(os.environ["FAKE"], name + ".log"), "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
-if name == "systemctl" and "enable" in sys.argv and os.path.exists(os.path.join(os.environ["FAKE"], "refuse-systemctl")):
+refuse = os.path.join(os.environ["FAKE"], "refuse-systemctl")
+if name == "systemctl" and os.path.exists(refuse) and (open(refuse).read() or "enable") in sys.argv:
     sys.exit("Failed to connect to bus")
+kill = os.path.join(os.environ["FAKE"], "kill-systemctl")
+if name == "systemctl" and os.path.exists(kill) and open(kill).read() in sys.argv:
+    os.kill(os.getppid(), 9)
 if name == "systemd-run" and "--scope" in sys.argv:
     sys.exit(subprocess.run(sys.argv[sys.argv.index("--") + 1:]).returncode)
 if name == "loginctl" and "show-user" in sys.argv:
@@ -122,7 +126,9 @@ class Sandbox(unittest.TestCase):
         done = subprocess.run([sys.executable, str(REPO / "bin/agent-scheduler"), *arguments, "--json"],
                               capture_output=True, text=True, input=stdin, env={**os.environ, **environment},
                               cwd=self.project, timeout=60)
-        if ok:
+        if ok is None:  # it was killed, so there is no answer
+            self.assertLess(done.returncode, 0)
+        elif ok:
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         else:
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)

@@ -18,13 +18,15 @@ def build(timers: bool = True) -> dict:
         last.setdefault(record["schedule"], record)
     schedules = []
     for s in store.list_schedules():
+        blocked = ""  # why it won't run although it's on
         try:
-            coming = [m.isoformat() for m in schedule.next_runs(s["when"], 1)] if timers and active(s) else []
+            blocked = SCHEDULER.blocked(s) if timers else ""
+            coming = [m.isoformat() for m in schedule.next_runs(s["when"], 1)] if timers and active(s) and not blocked else []
             described = schedule.describe(s["when"])
         except schedule.ScheduleError as error:
             coming, described = [], str(error)
         schedules.append({**s, "next": coming[0] if coming else "", "described": described, "last": last.get(s["id"]),
-                          "seen": store.fingerprint(s)})
+                          "blocked": blocked, "seen": store.fingerprint(s)})
     return {
         "version": 1,
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),
