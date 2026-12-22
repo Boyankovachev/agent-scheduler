@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -212,6 +213,16 @@ def list_schedules() -> list[dict]:
         if ID.match(path.stem) and isinstance(read_json(path), dict):
             found.append(get_schedule(path.stem))
     return sorted(found, key=lambda s: str(s.get("name", "")).lower())
+
+
+def fingerprint(s: dict) -> str:
+    """Stands for what a schedule does, so approving it covers what was read and nothing else.
+
+    A time wouldn't do: two changes can happen within the same second.
+    """
+    switches = ("enabled", "approved", "needs_approval", "created", "updated")
+    does = {key: value for key, value in s.items() if key not in switches}
+    return hashlib.sha256(json.dumps(does, sort_keys=True).encode()).hexdigest()[:32]
 
 
 def delete_schedule(schedule_id: str) -> None:

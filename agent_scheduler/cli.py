@@ -184,7 +184,11 @@ def cmd_resume(args):
 def cmd_approve(args):
     if calling_agent():
         raise ScheduleError("Only a person can approve a schedule. Do it in the panel.")
-    saved = switch(args.id, approved=True, needs_approval=False)
+    with store.lock():
+        s = store.get_schedule(args.id)
+        if args.seen is not None and args.seen != store.fingerprint(s):
+            raise ScheduleError(f"“{s['name']}” was changed after you opened it. Read it again before you approve it.")
+        saved = switch(args.id, approved=True, needs_approval=False)
     return saved, f"Approved “{saved['name']}”."
 
 
@@ -503,7 +507,8 @@ def parser() -> argparse.ArgumentParser:
     command("show", cmd_show, "Show one schedule in full", schedule_id)
     command("pause", cmd_pause, "Stop a schedule without removing it", schedule_id)
     command("resume", cmd_resume, "Turn a paused schedule on again", schedule_id)
-    command("approve", cmd_approve, "Approve a schedule an agent added", schedule_id)
+    command("approve", cmd_approve, "Approve a schedule an agent added", schedule_id,
+            arg("--seen", help="only if it is still the one with this “seen” value from “list --json”"))
     command("remove", cmd_remove, "Remove a schedule", schedule_id)
     command("run-now", cmd_run_now, "Start a run right now", schedule_id)
     command("runs", cmd_runs, "List past and current runs", arg("id", nargs="?", help="only this schedule's"),

@@ -40,7 +40,7 @@ ShellRoot {
     property var schedules: [
       sample("review", "Morning review", { type: "simple", days: [1, 2, 3, 4, 5], times: ["09:00"] }, "webshop", root.at(1, 9, 0), runs[1], {}),
       sample("deps", "Dependency check", { type: "simple", days: [1, 4], times: ["08:30", "16:00"] }, "webshop", root.at(2, 8, 30), runs[0], { added_by: "Claude Code" }),
-      sample("clean", "Clean up old branches", { type: "cron", cron: "0 18 * * 5" }, "webshop", "", null, { added_by: "Claude Code", needs_approval: true, permission: "bypassPermissions" }),
+      sample("clean", "Clean up old branches", { type: "cron", cron: "0 18 * * 5" }, "webshop", "", null, { added_by: "Claude Code", needs_approval: true, permission: "bypassPermissions", seen: "f00d" }),
       sample("notes", "Weekly notes", { type: "simple", days: [0], times: ["17:00"] }, "notes", "", runs[2], { enabled: false })
     ]
     property var options: ({

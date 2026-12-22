@@ -33,6 +33,7 @@
   "action.run": "Run now",
   "action.edit": "Edit",
   "action.delete": "Delete",
+  "action.review": "Review",
   "action.approve": "Approve",
   "action.terminal": "Open in terminal",
   "action.desktop": "Open in Claude desktop",

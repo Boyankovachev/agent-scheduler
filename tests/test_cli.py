@@ -168,6 +168,24 @@ class Commands(Sandbox):
         self.assertTrue(self.tool("edit", saved["id"], "--prompt", "Other", **BY_AGENT)["needs_approval"])
         self.assertEqual(self.units(), {})
 
+    def test_approval_covers_only_what_was_read(self):
+        def seen():
+            return self.tool("list")[0]["seen"]
+
+        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
+        read = seen()
+        # Turning it on or off isn't a change to what it does.
+        self.tool("pause", saved["id"])
+        self.tool("resume", saved["id"])
+        self.assertEqual(seen(), read)
+        # Changed within the same second, while the person was still reading.
+        self.tool("edit", saved["id"], "--prompt", "Something else", **BY_AGENT)
+        self.assertIn("changed after you opened it", self.tool("approve", saved["id"], "--seen", read, ok=False)["error"])
+        self.assertEqual(self.units(), {})
+        self.assertTrue(self.tool("list")[0]["needs_approval"])
+        self.assertFalse(self.tool("approve", saved["id"], "--seen", seen())["needs_approval"])
+        self.assertEqual(len(self.units()), 2)
+
     def test_bypass_through_your_own_settings_counts_too(self):
         (self.home / ".claude").mkdir()
         (self.home / ".claude/settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')

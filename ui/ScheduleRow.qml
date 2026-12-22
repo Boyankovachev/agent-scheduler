@@ -36,7 +36,7 @@ CursorSurface {
 
     Item {
       width: parent.width
-      implicitHeight: Math.max(name.implicitHeight, power.implicitHeight, approve.implicitHeight)
+      implicitHeight: Math.max(name.implicitHeight, power.implicitHeight, review.implicitHeight)
 
       PlainText {
         id: name
@@ -51,7 +51,7 @@ CursorSurface {
 
       RowActions {
         id: buttons
-        anchors { right: root.waiting ? approve.left : power.left; verticalCenter: parent.verticalCenter; rightMargin: Style.spacing.xs }
+        anchors { right: root.waiting ? review.left : power.left; verticalCenter: parent.verticalCenter; rightMargin: Style.spacing.xs }
         actions: root.actions.slice(0, -1)
         view: root.view
         item: root.schedule
@@ -70,19 +70,20 @@ CursorSurface {
         onToggled: root.view.perform("switch", root.schedule)
       }
 
+      // Opens it, so the prompt is in sight when approving.
       Button {
-        id: approve
+        id: review
         visible: root.waiting
         anchors { right: parent.right; rightMargin: Style.space(6); verticalCenter: parent.verticalCenter }
         bordered: true
-        text: root.view.strings.t("action.approve")
+        text: root.view.strings.t("action.review")
         foreground: root.view.foreground
         fontFamily: root.view.fontFamily
         fontSize: Style.font.bodySmall
         verticalPadding: Style.spacing.xs
         hasCursor: root.pointed && root.view.column === root.actions.length
         onHovered: function(on) { if (on) root.view.point(root.line, root.actions.length) }
-        onClicked: root.view.perform("approve", root.schedule)
+        onClicked: root.view.perform("review", root.schedule)
       }
     }
 
