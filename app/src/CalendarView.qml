@@ -18,8 +18,7 @@ Item {
             Txt {
                 objectName: "weekTitle"
                 Layout.fillWidth: true
-                readonly property date last: { const d = new Date(backend.weekStart); d.setDate(d.getDate() + 6); return d }
-                text: qsTr("%1 to %2").arg(backend.weekStart.toLocaleString(words.locale(), "d MMMM")).arg(last.toLocaleString(words.locale(), "d MMMM yyyy"))
+                text: qsTr("%1 to %2").arg(words.date(backend.weekStart).toLocaleString(words.locale(), "d MMMM")).arg(words.date(backend.weekStart, 6).toLocaleString(words.locale(), "d MMMM yyyy"))
                 font.pixelSize: theme.textSize + 5
                 font.bold: true
                 elide: Text.ElideRight
@@ -52,7 +51,7 @@ Item {
                     Rectangle {
                         id: day
                         required property var modelData
-                        readonly property bool today: words.away(modelData.day) === 0
+                        readonly property bool today: words.away(words.date(modelData.day)) === 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         // The same share for every day, whatever its names need.
@@ -76,9 +75,10 @@ Item {
                             width: parent.width - 16
                             spacing: 6
                             Txt {
+                                objectName: day.today ? "today" : "day"
                                 width: parent.width
                                 bottomPadding: 6
-                                text: day.modelData.day.toLocaleString(words.locale(), "ddd d")
+                                text: words.date(day.modelData.day).toLocaleString(words.locale(), "ddd d")
                                 color: day.today ? theme.accent : Qt.alpha(theme.foreground, 0.62)
                                 font.bold: true
                                 elide: Text.ElideRight

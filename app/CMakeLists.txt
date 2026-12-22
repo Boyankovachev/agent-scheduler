@@ -37,6 +37,11 @@ add_executable(agent-scheduler-app_tests tests/agent-scheduler-app_tests.cpp src
 target_link_libraries(agent-scheduler-app_tests PRIVATE agent-scheduler-app_core Qt6::Test)
 add_test(NAME agent-scheduler-app_tests COMMAND agent-scheduler-app_tests)
 set_tests_properties(agent-scheduler-app_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+# Once more west of UTC, where a day taken for midnight UTC is the day before.
+add_test(NAME days-west-of-utc COMMAND agent-scheduler-app_tests laysOutTheWeek namesTheDays)
+set_tests_properties(days-west-of-utc PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;TZ=EST5")
+# One test runs the app itself.
+add_dependencies(agent-scheduler-app_tests agent-scheduler-app)
 
 # bin/install puts these in ~/.local; a package would install them under /usr.
 include(GNUInstallDirs)

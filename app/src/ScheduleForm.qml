@@ -12,7 +12,8 @@ Item {
     property var before: draft
     property var original: ({})  // the saved schedule, empty for a new one
     property bool advanced: false
-    property bool saving: false
+    property var sent: null  // what is being saved, and the number of that save
+    readonly property bool saving: sent !== null
     signal closed()
 
     readonly property bool dirty: JSON.stringify(draft) !== JSON.stringify(before) || typed.text.trim() !== ""
@@ -41,7 +42,7 @@ Item {
         draft = from
         before = from
         advanced = false
-        saving = false
+        sent = null
         typed.text = ""
         prompt.text = from.prompt
         page.contentY = 0
@@ -66,8 +67,7 @@ Item {
     function save() {
         if (saving) return
         addTyped()
-        saving = true
-        backend.save(Drafts.scheduleOf(draft))
+        sent = { draft: draft, asked: backend.save(Drafts.scheduleOf(draft)) }
     }
     function pickModel(id) {
         const chosen = models.find(function(m) { return m.id === id })
@@ -91,8 +91,16 @@ Item {
     Connections {
         target: backend
         enabled: root.visible
-        function onSaved() { root.saving = false; root.before = root.draft; root.closed() }
-        function onNotSaved() { root.saving = false }
+        // The answer may come when this form shows another schedule already, or
+        // when more was typed since. Neither may be lost.
+        function onSaved(asked, id) {
+            if (!root.sent || root.sent.asked !== asked) return
+            root.before = Object.assign({}, root.sent.draft, { id: id })
+            root.draft = Object.assign({}, root.draft, { id: id })
+            root.sent = null
+            if (!root.dirty) root.closed()
+        }
+        function onNotSaved(asked) { if (root.sent && root.sent.asked === asked) root.sent = null }
         function onPicked(folder, paths) {
             if (folder) root.set({ folder: words.path(paths[0]) })
             else root.attach(paths)
@@ -156,7 +164,7 @@ Item {
                             // What is approved is what was saved, not what is typed here.
                             enabled: !root.dirty
                             text: qsTr("Approve")
-                            onClicked: { backend.act("approve", [root.original.id]); root.closed() }
+                            onClicked: { backend.approve(root.original.id, root.original.seen); root.closed() }
                         }
                     }
                 }

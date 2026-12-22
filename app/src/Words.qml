@@ -30,10 +30,15 @@ QtObject {
         return date.toLocaleString(locale(), "ddd d MMM HH:mm")
     }
 
-    // A day as a heading, from "2026-12-22".
-    function day(iso) {
+    // The day "2026-12-22" here, some days later.
+    function date(iso, later) {
         const p = iso.split("-")
-        const date = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]))
+        return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + (later || 0))
+    }
+
+    // A day as a heading.
+    function day(iso) {
+        const date = root.date(iso)
         const far = away(date)
         if (far === 0) return qsTr("Today")
         if (far === -1) return qsTr("Yesterday")

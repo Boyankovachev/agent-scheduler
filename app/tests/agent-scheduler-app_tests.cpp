@@ -13,8 +13,12 @@
 #include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSignalSpy>
+#include <QTcpServer>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTextList>
 #include <QtTest>
 
 #include "backend.h"
@@ -635,6 +639,47 @@ private slots:
         QVERIFY2(!html.contains("<img"), qPrintable(html));
         QVERIFY(html.contains("bold"));
         QVERIFY(page->textDocument()->toPlainText().startsWith("Hi"));
+        QVERIFY(html.contains("href=\"https://example.invalid/a.png\""));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+
+        // Whatever way an image is written, a server never hears of it.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QString at = "http://127.0.0.1:" + QString::number(server.serverPort()) + "/";
+        field->setProperty("width", 400);
+        field->setProperty("parent", QVariant::fromValue(w.window->contentItem()));
+        w.backend.showMarkdown(page, QString("!![one](%1a.png?secret=1)\n\n![two][ref] and [![three](%1c.png)](%1page)\n\n"
+                                             "- ![](%1d.png)![four](%1d.png)\n\n| a |\n|---|\n| !![five](%1e.png) |\n\n[ref]: %1b.png\n").arg(at),
+                               QColor("red"));
+        QTest::qWait(300);
+        QVERIFY(!server.hasPendingConnections());
+        const QString text = page->textDocument()->toPlainText();
+        for (const char *alt : {"!one", "two and three", "four", "!five"})
+            QVERIFY2(text.contains(alt), qPrintable(text));
+        QVERIFY(page->textDocument()->toHtml().contains("href=\"" + at + "b.png\""));
+
+        // Everything else looks the way Qt reads it.
+        const QString all = "# One\n\nSome *text* and [a link](https://example.invalid).\n\n1. first\n   - inner\n2. second\n\n"
+                            "- [x] done\n- [ ] open\n\n> quoted\n\n---\n\n| a | b |\n|---|--:|\n| 1 | `2` |\n\n```cpp\nint a;\n\nint b;\n```\n\nThe end.";
+        QTextDocument plain;
+        plain.setMarkdown(all, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+        w.backend.showMarkdown(page, all, QColor("red"));
+        QCOMPARE(page->textDocument()->toPlainText(), plain.toPlainText());
+        QTextBlock shown = page->textDocument()->begin();
+        for (QTextBlock block = plain.begin(); block.isValid(); block = block.next(), shown = shown.next()) {
+            const QTextBlockFormat a = block.blockFormat(), b = shown.blockFormat();
+            for (const int what : {int(QTextFormat::HeadingLevel), int(QTextFormat::BlockCodeFence), int(QTextFormat::BlockCodeLanguage),
+                                   int(QTextFormat::BlockQuoteLevel), int(QTextFormat::BlockMarker),
+                                   int(QTextFormat::BlockTrailingHorizontalRulerWidth), int(QTextFormat::BlockAlignment)})
+                QVERIFY2(a.property(what) == b.property(what), qPrintable(block.text() + QString::number(what, 16)));
+            QCOMPARE(bool(shown.textList()), bool(block.textList()));
+            if (block.textList())
+                QCOMPARE(shown.textList()->itemText(shown), block.textList()->itemText(block));
+        }
+
+        // And code says what the agent wrote.
+        w.backend.showMarkdown(page, "Use `vec![1]`:\n\n```rust\nlet a = vec![1, 2];\n```\n", QColor("red"));
+        QCOMPARE(page->textDocument()->toPlainText(), QString("Use vec![1]:\nlet a = vec![1, 2];"));
     }
 
     void editsASchedule() {
@@ -724,7 +769,141 @@ private slots:
         QVERIFY(w.fake.calls("approve").isEmpty());
         QTest::qWait(50);
         w.click(w.find("approve"));
-        QTRY_COMPARE(w.fake.calls("approve"), QList<QStringList>({{"clean-up"}}));
+        QTRY_COMPARE(w.fake.calls("approve"), QList<QStringList>({{"clean-up", "--seen", "seen-clean-up"}}));
+    }
+
+    void approvesOnlyWhatWasShown() {
+        Window w;
+        QVERIFY(w.ready());
+        w.key(Qt::Key_3);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(w.find("approve")->isVisible());
+        // An agent changes it while the old prompt is on screen.
+        QVariantList changed = w.backend.allSchedules();
+        for (QVariant &schedule : changed) {
+            QVariantMap now = schedule.toMap();
+            if (now.value("id") == "clean-up") {
+                now["prompt"] = "Something else";
+                now["seen"] = "newer";
+            }
+            schedule = now;
+        }
+        QVERIFY(write(w.dir.path() + "/summary.json", QJsonDocument::fromVariant(QVariantMap{{"schedules", changed}}).toJson()));
+        QTRY_COMPARE(w.backend.schedule("clean-up").value("seen").toString(), QString("newer"));
+        QVERIFY(write(w.fake.dir.filePath("approve.error"), "Read it again before you approve it."));
+        w.click(w.find("approve"));
+        QTRY_COMPARE(w.fake.calls("approve"), QList<QStringList>({{"clean-up", "--seen", "seen-clean-up"}}));
+        QTRY_COMPARE(w.find("error")->property("text").toString(), QString("Read it again before you approve it."));
+        // And opening it again shows what it says now.
+        w.key(Qt::Key_Return);
+        QTRY_COMPARE(w.find("formPrompt")->property("text").toString(), QString("Something else"));
+    }
+
+    void deletingOthersKeepsTheForm() {
+        Window w;
+        QVERIFY(w.ready());
+        w.key(Qt::Key_3);
+        w.key(Qt::Key_X);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(w.find("formName")->hasActiveFocus());
+        w.type(" more");
+        auto remove = [&](const QString &id) {
+            QMetaObject::invokeMethod(w.window, "askDelete", Q_ARG(QVariant, QVariant(QStringList{id})));
+            QVERIFY(QTest::qWaitFor([&] { return w.shows("remove"); }));
+            w.key(Qt::Key_Tab);
+            w.key(Qt::Key_Return);
+            QVERIFY(QTest::qWaitFor([&] { return !w.shows("remove"); }));
+        };
+        remove("dependency-check");
+        QTRY_COMPARE(w.fake.calls("remove").size(), 1);
+        QVERIFY(w.window->property("editing").toBool());
+        QCOMPARE(w.find("formName")->property("text").toString(), QString("Morning review more"));
+        remove("morning-review");
+        QTRY_VERIFY(!w.window->property("editing").toBool());
+    }
+
+    void keepsWhatIsTypedWhileSaving() {
+        Window w;
+        QVERIFY(w.ready());
+        QVERIFY(write(w.fake.dir.filePath("save.slow"), ""));
+        QSignalSpy saved(&w.backend, &Backend::saved);
+        w.key(Qt::Key_N);
+        QTRY_VERIFY(w.find("formName")->hasActiveFocus());
+        w.type("One");
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        w.type(" two");
+        QTRY_COMPARE(saved.size(), 1);
+        QVERIFY(w.window->property("editing").toBool());
+        QCOMPARE(w.find("formName")->property("text").toString(), QString("One two"));
+        // The next save changes the schedule that was just made, and closes.
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE(saved.size(), 2);
+        QVERIFY(!w.window->property("editing").toBool());
+        const QJsonObject second = QJsonDocument::fromJson(w.fake.calls("save").last().last().toUtf8()).object();
+        QCOMPARE(second.value("id").toString(), QString("saved"));
+        QCOMPARE(second.value("name").toString(), QString("One two"));
+
+        // Another schedule was opened meanwhile.
+        w.window->setProperty("view", "schedules");
+        QMetaObject::invokeMethod(w.window, "editId", Q_ARG(QVariant, "morning-review"));
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QMetaObject::invokeMethod(w.window, "editId", Q_ARG(QVariant, "weekly-notes"));
+        w.type(" mine");
+        QTRY_COMPARE(saved.size(), 3);
+        QVERIFY(w.window->property("editing").toBool());
+        QCOMPARE(w.find("formName")->property("text").toString(), QString("Weekly notes mine"));
+    }
+
+    void leavingClosesTheWindowRatherThanQuitting() {
+        // Qt.quit() doesn't wait for commands that are still running.
+        Window w;
+        QVERIFY(w.ready());
+        QSignalSpy quit(&w.engine, &QQmlEngine::quit);
+        w.key(Qt::Key_N);
+        QTRY_VERIFY(w.find("formName")->hasActiveFocus());
+        w.type("x");
+        w.key(Qt::Key_Q, Qt::ControlModifier);
+        QTRY_VERIFY(w.shows("discard"));
+        w.key(Qt::Key_Tab);
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(!w.window->isVisible());
+        QVERIFY(quit.isEmpty());
+    }
+
+    void quittingWaitsForAChange() {
+        // The real app: turn the first schedule off, then Q at once.
+        QTemporaryDir home;
+        Fake fake;
+        QVERIFY(write(fake.dir.filePath("pause.slow"), ""));
+        QProcess app;
+        QProcessEnvironment with = QProcessEnvironment::systemEnvironment();
+        with.insert("HOME", home.path());
+        with.insert("XDG_STATE_HOME", home.path());
+        with.insert("QT_QPA_PLATFORM", "offscreen");
+        with.insert("AGENT_SCHEDULER_COMMAND", fake.engine.command());
+        with.insert("OMARCHY_LOOK_SCREENSHOT", home.filePath("never.png"));
+        with.insert("OMARCHY_LOOK_KEYS", "3 S Q");
+        with.insert("OMARCHY_LOOK_DELAY_MS", "15000");
+        app.setProcessEnvironment(with);
+        app.start(QCoreApplication::applicationDirPath() + "/agent-scheduler-app", {});
+        QVERIFY(app.waitForFinished(12000));
+        QCOMPARE(app.exitCode(), 0);
+        QCOMPARE(fake.calls("pause").size(), 1);
+        QVERIFY(QFile::exists(fake.dir.filePath("pause.done")));
+    }
+
+    void namesTheDays() {
+        Window w;
+        QVERIFY(w.ready());
+        w.key(Qt::Key_2);
+        const QDate first = w.backend.weekStart();
+        const QLocale locale;
+        QCOMPARE(w.find("weekTitle")->property("text").toString(),
+                 locale.toString(first, "d MMMM") + " to " + locale.toString(first.addDays(6), "d MMMM yyyy"));
+        QCOMPARE(w.find("today")->property("text").toString(), locale.toString(QDate::currentDate(), "ddd d"));
     }
 
     void walksTheCalendar() {

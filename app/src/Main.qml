@@ -54,6 +54,8 @@ ApplicationWindow {
     function askDelete(ids) { remove.ids = ids; remove.open() }
     function move(by) { if (view === "schedules") schedules.move(by); else if (view === "runs") runs.move(by) }
 
+    // A form that is gone gives the keyboard back, however it was closed.
+    onEditingChanged: if (!editing) main.forceActiveFocus()
     onActiveChanged: {
         if (!active) return
         if (words.days(new Date()) !== words.days(words.today)) words.today = new Date()
@@ -63,7 +65,9 @@ ApplicationWindow {
     onClosing: function(close) {
         if (!(editing && schedules.form.dirty)) return
         close.accepted = false
-        leaving(function() { Qt.quit() })
+        // Not Qt.quit(), here or for Q: that wouldn't wait for a change that is
+        // still being saved.
+        leaving(function() { win.close() })
     }
     Component.onCompleted: { main.forceActiveFocus(); backend.refresh() }
 
@@ -134,7 +138,7 @@ ApplicationWindow {
     }
     Shortcut { sequence: "?"; enabled: win.free || help.visible; onActivated: help.visible ? help.close() : help.open() }
     Shortcut { sequence: "F1"; enabled: !win.asking || help.visible; onActivated: help.visible ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; enabled: win.free && !win.editing; onActivated: Qt.quit() }
+    Shortcut { sequence: "Q"; enabled: win.free && !win.editing; onActivated: win.close() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -231,7 +235,7 @@ ApplicationWindow {
         question: ids.length === 1 ? qsTr("Delete “%1”? Threads it already started stay in Claude.").arg(backend.schedule(ids[0]).name || "")
             : qsTr("Delete %Ln schedules? Threads they already started stay in Claude.", "", ids.length)
         yes: qsTr("Delete")
-        onAccepted: { backend.act("remove", ids); schedules.marked = []; if (schedules.editing) schedules.editing = false }
+        onAccepted: { backend.act("remove", ids); schedules.marked = []; if (ids.indexOf(schedules.form.draft.id) >= 0) schedules.editing = false }
     }
 
     Popup {

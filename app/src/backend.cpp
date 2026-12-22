@@ -4,12 +4,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QPalette>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QTextFragment>
 #include <QTextList>
 #include <algorithm>
@@ -47,6 +50,31 @@ QVariantList folded(const QVariantList &messages) {
         found << steps;
     }
     return found;
+}
+
+// Turns every image into a link to it. Nobody watched this being written, and
+// showing an image would fetch it.
+void imagesToLinks(QTextDocument *page) {
+    QTextCursor cursor(page);
+    for (QTextBlock block = page->begin(); block.isValid(); block = block.next()) {
+        QList<QTextFragment> images;
+        for (auto part = block.begin(); !part.atEnd(); ++part)
+            if (part.fragment().charFormat().isImageFormat())
+                images << part.fragment();
+        // From the last one, so the places of the others stay right.
+        for (auto image = images.crbegin(); image != images.crend(); ++image) {
+            const QTextImageFormat was = image->charFormat().toImageFormat();
+            const QString alt = was.property(QTextFormat::ImageAltText).toString();
+            QTextCharFormat link;
+            link.setAnchor(true);
+            link.setAnchorHref(was.name());
+            link.setForeground(QGuiApplication::palette().link());
+            link.setFontUnderline(true);
+            cursor.setPosition(image->position());
+            cursor.setPosition(image->position() + image->length(), QTextCursor::KeepAnchor);
+            cursor.insertText(alt.isEmpty() ? was.name() : alt, link);
+        }
+    }
 }
 
 } // namespace
@@ -343,13 +371,15 @@ void Backend::readThread() {
 void Backend::showMarkdown(QQuickTextDocument *document, const QString &text, const QColor &behindCode) const {
     if (!document)
         return;
-    // Nobody watched this being written, and showing an image would fetch it.
-    // As a link it's still there to follow.
-    QString safe = text;
-    safe.replace("![", "[");
+    // Read into a page nobody sees: the visible one loads an image as soon as
+    // it has one.
+    QTextDocument read;
+    read.setMarkdown(
+        text, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+    imagesToLinks(&read);
     QTextDocument *page = document->textDocument();
-    page->setMarkdown(
-        safe, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+    page->clear();
+    QTextCursor(page).insertFragment(QTextDocumentFragment(&read));
 
     // Qt sets Markdown without any room between paragraphs, and code like the
     // rest of the text when all of it is monospaced.
@@ -443,7 +473,7 @@ void Backend::rebuildWeek() {
         std::stable_sort(days[i].begin(), days[i].end(), [](const QVariant &a, const QVariant &b) {
             return a.toMap().value("at").toDateTime() < b.toMap().value("at").toDateTime();
         });
-        week << QVariantMap{{"day", m_weekStart.addDays(i)}, {"entries", days[i]}};
+        week << QVariantMap{{"day", m_weekStart.addDays(i).toString(Qt::ISODate)}, {"entries", days[i]}};
     }
     // Drawing the same week again could take away what is being clicked.
     if (week == m_week)
@@ -461,6 +491,11 @@ void Backend::act(const QString &verb, const QStringList &ids) {
             if (!error.isEmpty())
                 setError(error);
         });
+}
+
+void Backend::approve(const QString &id, const QString &seen) {
+    setError({});
+    m_engine->call({"approve", id, "--seen", seen}, [this](const QJsonValue &, const QString &error) { setError(error); });
 }
 
 void Backend::open(const QString &run, bool desktop) {
@@ -496,15 +531,17 @@ void Backend::check(const QVariantMap &draft) {
     }, QJsonDocument(QJsonObject::fromVariantMap(draft)).toJson(QJsonDocument::Compact));
 }
 
-void Backend::save(const QVariantMap &draft) {
+int Backend::save(const QVariantMap &draft) {
     setError({});
-    m_engine->call({"save"}, [this](const QJsonValue &answer, const QString &error) {
+    const int asked = ++m_saveAsked;
+    m_engine->call({"save"}, [this, asked](const QJsonValue &answer, const QString &error) {
         setError(error);
         if (error.isEmpty())
-            emit saved(answer.toObject().value("id").toString());
+            emit saved(asked, answer.toObject().value("id").toString());
         else
-            emit notSaved();
+            emit notSaved(asked);
     }, QJsonDocument(QJsonObject::fromVariantMap(draft)).toJson(QJsonDocument::Compact));
+    return asked;
 }
 
 void Backend::pick(bool folder, const QString &start) {

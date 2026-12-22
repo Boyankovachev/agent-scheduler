@@ -7,12 +7,14 @@ For the tests, and for pictures that show nobody's real threads:
 
 With FAKE_ENGINE set to a folder it writes down every call in calls.log there,
 answers with COMMAND.json from there if that exists, and fails with the words
-in COMMAND.error.
+in COMMAND.error. With COMMAND.slow it takes a second, and leaves COMMAND.done
+once it got through.
 """
 
 import json
 import os
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -21,6 +23,9 @@ if folder := os.environ.get("FAKE_ENGINE"):
     said = "" if sys.stdin.isatty() else sys.stdin.read()
     with open(Path(folder) / "calls.log", "a") as log:
         log.write(json.dumps([command, *(a for a in arguments if a != "--json"), *([said] if said else [])]) + "\n")
+    if (Path(folder) / f"{command}.slow").exists():
+        time.sleep(1)
+        (Path(folder) / f"{command}.done").touch()
     if (wrong := Path(folder) / f"{command}.error").exists():
         print(json.dumps({"error": wrong.read_text()}))
         sys.exit(1)
@@ -45,7 +50,7 @@ def schedule(id, name, folder, runs_when, prompt, **more):
     return {"id": id, "name": name, "folder": f"{HOME}/Projects/{folder}", "when": runs_when, "prompt": prompt,
             "agent": "default", "model": "", "effort": "high", "permission": "auto", "missed": "run",
             "overlap": "skip", "workspace": "folder", "files": [], "enabled": True, "approved": True,
-            "needs_approval": False, "added_by": "", "next": "", "last": None, **more}
+            "needs_approval": False, "added_by": "", "next": "", "last": None, "seen": f"seen-{id}", **more}
 
 
 REVIEW = "Look through yesterday's commits.\n\n- Anything risky or half finished?\n- Any TODO that should be an issue?\n\nEnd with the three things I should do first."

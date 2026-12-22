@@ -44,7 +44,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList thread READ thread NOTIFY threadChanged)
     Q_PROPERTY(bool threadLoading READ threadLoading NOTIFY threadChanged)
 
-    Q_PROPERTY(QDate weekStart READ weekStart NOTIFY weekChanged)
+    // Its days are text, "2026-12-22". QML would take a QDate for midnight UTC,
+    // which is still the day before in the Americas.
+    Q_PROPERTY(QString weekStart READ weekStartText NOTIFY weekChanged)
     Q_PROPERTY(QVariantList week READ week NOTIFY weekChanged)
 
     Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
@@ -74,6 +76,7 @@ public:
     QVariantList thread() const { return m_thread; }
     bool threadLoading() const { return m_threadLoading; }
     QDate weekStart() const { return m_weekStart; }
+    QString weekStartText() const { return m_weekStart.toString(Qt::ISODate); }
     QVariantList week() const { return m_week; }
     QVariantMap options() const { return m_options; }
     QVariantMap preview() const { return m_preview; }
@@ -92,14 +95,17 @@ public:
     Q_INVOKABLE void showWeek(int offset);  // 0 is the week of today, otherwise move by weeks
     Q_INVOKABLE QVariantMap schedule(const QString &id) const;
 
-    // One command on each of these ids: pause, resume, run-now, remove, approve.
+    // One command on each of these ids: pause, resume, run-now, remove.
     Q_INVOKABLE void act(const QString &verb, const QStringList &ids);
+    // `seen` stands for the version that was read. The engine refuses any other.
+    Q_INVOKABLE void approve(const QString &id, const QString &seen);
     Q_INVOKABLE void open(const QString &run, bool desktop);
     Q_INVOKABLE void fix(const QString &what, const QString &folder, const QString &agent);
     Q_INVOKABLE void setLoggedOut(bool on);
 
     Q_INVOKABLE void check(const QVariantMap &draft);  // answers in `preview`
-    Q_INVOKABLE void save(const QVariantMap &draft);
+    // Returns a number that comes back with the answer, to tell saves apart.
+    Q_INVOKABLE int save(const QVariantMap &draft);
     Q_INVOKABLE void pick(bool folder, const QString &start);
     Q_INVOKABLE void dismissError() { setError({}); }
 
@@ -113,8 +119,8 @@ signals:
     void weekChanged();
     void optionsChanged();
     void previewChanged();
-    void saved(const QString &id);
-    void notSaved();
+    void saved(int asked, const QString &id);
+    void notSaved(int asked);
     void picked(bool folder, const QStringList &paths);
 
 private:
@@ -163,6 +169,7 @@ private:
     QDate m_weekStart;
     QVariantList m_week, m_upcoming;
     int m_weekAsked = 0;
+    int m_saveAsked = 0;
 
     QVariantMap m_options, m_preview;
     int m_previewAsked = 0;
