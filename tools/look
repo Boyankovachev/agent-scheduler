@@ -23,6 +23,9 @@ VIEWS = {
     "wrong": "service.problem = {message: \"Claude Code doesn't trust this folder yet, and won't run there until it does.\", fix: 'trust'};"
              " var s = service.schedules[2]; view.leaveForm(); view.edit(Object.assign({}, s, {name: '<img src=x> &amp; <b>bold</b>', when: {type: 'cron', cron: 'bad'}}))",
     "delete": "service.problem = null; view.leaveForm(); view.perform('delete', service.schedules[0])",
+    "blocked": "view.doomed = null; view.show('schedules'); service.schedules = service.schedules.map(function(s) { return s.id === 'review'"
+               " ? Object.assign({}, s, {next: '', blocked: \"/home/you/.config/systemd/user/agent-scheduler@.service wasn't made by"
+               " Agent Scheduler, so it was left alone. Move or rename it, then try again.\"}) : s })",
     "empty": "view.doomed = null; service.schedules = []; view.show('schedules')",
 }
 

@@ -24,6 +24,9 @@ UNFINISHED = ("starting", "running", "needs_you")
 def run(schedule_id: str, manual: bool = False) -> dict:
     """What a timer calls. Always leaves a run behind that says what happened."""
     s = store.get_schedule(schedule_id)
+    # Timers we didn't make are left alone, so one can still call this.
+    if not manual and not s["enabled"]:
+        raise schedule.ScheduleError(f"“{s['name']}” is turned off.")
     if s["needs_approval"] or not s["approved"] and agents.unrestricted(s["agent"], s["permission"]):
         _hold(s)
         raise schedule.ScheduleError(f"“{s['name']}” is waiting for your approval.")
@@ -31,6 +34,8 @@ def run(schedule_id: str, manual: bool = False) -> dict:
     try:
         if not manual and (reason := _skip_reason(s, record)):
             record.update(status="skipped", message=reason, ended=store.now())
+        elif not manual and (reason := SCHEDULER.blocked(s)):
+            record.update(status="failed", message=reason, ended=store.now())
         else:
             agent = agents.resolve(s["agent"])
             record["agent"] = agent.id
