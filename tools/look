@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Draw the panel off-screen and report QML errors. Needs Omarchy.
+
+    tools/look OUTPUT_FOLDER [THEME]
+
+Nothing on your desktop changes, and the schedules in the pictures are made up.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+VIEWS = {
+    "schedules": "",
+    "pointed": "view.point(0, 2)",
+    "runs": "view.show('runs'); view.point(1, 1)",
+    "new": "view.edit(null)",
+    "edit": "view.leaveForm(); view.show('schedules'); view.edit(service.schedules[0])",
+    "wrong": "service.problem = {message: \"Claude Code doesn't trust this folder yet, and won't run there until it does.\", fix: 'trust'};"
+             " var s = service.schedules[2]; view.leaveForm(); view.edit(Object.assign({}, s, {when: {type: 'cron', cron: 'bad'}}))",
+    "delete": "service.problem = null; view.leaveForm(); view.perform('delete', service.schedules[0])",
+    "empty": "view.doomed = null; service.schedules = []; view.show('schedules')",
+}
+
+# Without pictures: --keys FILE runs a list of {name, run} steps, for the tests.
+if "--keys" in sys.argv:
+    at = sys.argv.index("--keys")
+    STEPS = json.loads(Path(sys.argv[at + 1]).read_text())
+    del sys.argv[at:at + 2]
+else:
+    STEPS = [{"name": n, "run": r, "file": str(Path(sys.argv[1]).resolve() / f"{n}.png")} for n, r in VIEWS.items()]
+
+plugin = Path(__file__).resolve().parent.parent
+omarchy = Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy"))
+for step in STEPS:
+    if "file" in step:
+        Path(step["file"]).parent.mkdir(parents=True, exist_ok=True)
+
+with tempfile.TemporaryDirectory() as work:
+    config = Path(work, "config")
+    config.mkdir()
+    for item in (omarchy / "shell").iterdir():
+        if item.name != "shell.qml":
+            (config / item.name).symlink_to(item)
+    (config / "plugin").symlink_to(plugin)
+    (config / "shell.qml").write_text((plugin / "tools/look.qml").read_text())
+    environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software",
+                   "QT_QPA_PLATFORMTHEME": "", "QT_STYLE_OVERRIDE": "",
+                   "LOOK_STEPS": json.dumps(STEPS)}
+    if len(sys.argv) > 2:
+        # The shell looks for its theme in the home folder: give it another one.
+        theme = Path(work, "home/.local/state/omarchy/current/theme")
+        theme.parent.mkdir(parents=True)
+        theme.symlink_to(omarchy / "themes" / sys.argv[2])
+        Path(work, "home/.config").mkdir()
+        for name in ("fontconfig", "omarchy"):
+            Path(work, "home/.config", name).symlink_to(Path.home() / ".config" / name)
+        environment["HOME"] = str(Path(work, "home"))
+    try:
+        said = subprocess.run(["quickshell", "-p", str(config), "--no-color"], env=environment, capture_output=True,
+                              text=True, timeout=40)
+        log = said.stdout + said.stderr
+    except subprocess.TimeoutExpired as slow:
+        log = (slow.stdout or b"").decode() + "\nTook too long."
+
+for line in log.splitlines():
+    if "LOOK " in line:
+        print(line[line.index("LOOK "):])
+wrong = [line for line in log.splitlines() if "offscreen" not in line and "--- WARNING" not in line and "running wayland" not in line and any(sign in line for sign in ("WARN", "ERROR", "LOOK_ERROR", "Took too long"))]
+print("\n".join(wrong) or "No QML warnings.")
+sys.exit("LOOK_DONE" not in log)
