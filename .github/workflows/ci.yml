@@ -29,10 +29,24 @@ jobs:
       - run: python -m unittest -v
       - run: python tools/check
 
+  # Omarchy is Arch, so the app is built and tested against Arch's Qt.
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel cmake git python qt6-base qt6-declarative qt6-svg ttf-jetbrains-mono-nerd
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: useradd -m tester && chown -R tester .
+      - run: su tester -c app/bin/build
+      - run: su tester -c 'LANG=C.UTF-8 app/bin/test'
+
   # One name to require in the branch rules, whatever the versions above are.
   ci:
     if: always()
-    needs: tests
+    needs: [tests, app]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ needs.tests.result }}" = success
+      - run: test "${{ needs.tests.result }} ${{ needs.app.result }}" = "success success"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Agent Scheduler
+Comment=Schedule AI agent threads, and read what they did
+Exec=agent-scheduler-app
+Icon=agent-scheduler-app
+Terminal=false
+Categories=Development;
+Keywords=claude;agent;schedule;cron;thread;
+StartupWMClass=agent-scheduler-app

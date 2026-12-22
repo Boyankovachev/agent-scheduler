@@ -28,7 +28,15 @@ tools/look /tmp/look      # pictures of every view, off-screen, with made-up sch
 tools/look /tmp/look catppuccin-latte
 ```
 
-There is nothing to install or build: Python's standard library and QML only. Please keep it that way.
+The plugin has nothing to install or build: Python's standard library and QML only. Please keep it that way.
+
+The desktop app in `app/` is C++ and Qt Quick:
+
+```bash
+app/bin/build
+app/bin/test              # drives the real window without showing it
+AGENT_SCHEDULER_COMMAND=app/tests/fake-engine app/build/agent-scheduler-app   # with made-up schedules
+```
 
 ## How it fits together
 
@@ -48,6 +56,7 @@ Agent thread <──────── own systemd scope <──── agent-sch
 | `agent_scheduler/cli.py` | The commands, for people, agents and the panel |
 | `Panel.qml`, `ui/` | The bar icon and the panel. They work nothing out about dates themselves |
 | `i18n/en.json` | Every text in the panel |
+| `app/` | The desktop app. Like the panel, it only asks `bin/agent-scheduler`, and decides nothing about dates, permissions or agents |
 | `skills/agent-scheduler/` | Teaches agents to use the commands |
 
 Some decisions that look odd until you know why:
@@ -62,7 +71,7 @@ Some decisions that look odd until you know why:
 
 ## Add a language
 
-Copy `i18n/en.json` to your language's code, such as `i18n/da.json`, and translate the values. Leave out what you're unsure of: it falls back to English.
+Copy `i18n/en.json` to your language's code, such as `i18n/da.json`, and translate the values. Leave out what you're unsure of: it falls back to English. The app has its own texts in `app/src/i18n/en.json`; list a new file there in `app/src/resources.qrc` too.
 
 ## Add an agent
 

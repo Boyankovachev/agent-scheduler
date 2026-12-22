@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Stands in for the agent-scheduler command, with made-up schedules and runs.
+
+For the tests, and for pictures that show nobody's real threads:
+
+    AGENT_SCHEDULER_COMMAND=tests/fake-engine omarchy agent look app -- ./build/agent-scheduler-app
+
+With FAKE_ENGINE set to a folder it writes down every call in calls.log there,
+answers with COMMAND.json from there if that exists, and fails with the words
+in COMMAND.error.
+"""
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+command, *arguments = sys.argv[1:]
+if folder := os.environ.get("FAKE_ENGINE"):
+    said = "" if sys.stdin.isatty() else sys.stdin.read()
+    with open(Path(folder) / "calls.log", "a") as log:
+        log.write(json.dumps([command, *(a for a in arguments if a != "--json"), *([said] if said else [])]) + "\n")
+    if (wrong := Path(folder) / f"{command}.error").exists():
+        print(json.dumps({"error": wrong.read_text()}))
+        sys.exit(1)
+    if (answer := Path(folder) / f"{command}.json").exists():
+        print(answer.read_text())
+        sys.exit()
+
+HOME = os.path.expanduser("~")
+now = datetime.now().astimezone().replace(second=0, microsecond=0)
+
+
+def at(days, clock):
+    hour, minute = map(int, clock.split(":"))
+    return (now + timedelta(days=days)).replace(hour=hour, minute=minute)
+
+
+def when(days, *times):
+    return {"type": "simple", "days": days, "times": list(times)}
+
+
+def schedule(id, name, folder, runs_when, prompt, **more):
+    return {"id": id, "name": name, "folder": f"{HOME}/Projects/{folder}", "when": runs_when, "prompt": prompt,
+            "agent": "default", "model": "", "effort": "high", "permission": "auto", "missed": "run",
+            "overlap": "skip", "workspace": "folder", "files": [], "enabled": True, "approved": True,
+            "needs_approval": False, "added_by": "", "next": "", "last": None, **more}
+
+
+REVIEW = "Look through yesterday's commits.\n\n- Anything risky or half finished?\n- Any TODO that should be an issue?\n\nEnd with the three things I should do first."
+schedules = [
+    schedule("dependency-check", "Dependency check", "webshop", when([1, 4], "08:30", "16:00"),
+             "Check for outdated dependencies and open a branch for the safe ones.", added_by="Claude Code",
+             next=at(1, "08:30").isoformat()),
+    schedule("morning-review", "Morning review", "webshop", when([0, 1, 2, 3, 4, 5, 6], "09:00"), REVIEW,
+             files=[f"{HOME}/Notes/review-checklist.md"], next=at(1, "09:00").isoformat()),
+    schedule("clean-up", "Clean up old branches", "webshop", {"type": "cron", "cron": "0 18 * * 5"},
+             "Delete every merged branch, here and on the server.", permission="bypassPermissions",
+             approved=False, needs_approval=True, added_by="Claude Code"),
+    schedule("weekly-notes", "Weekly notes", "notes", when([0], "17:00"), "Sort the notes of this week.", enabled=False),
+]
+
+
+def run(days, clock, of, status, took=4, **more):
+    started = at(days, clock)
+    s = next(s for s in schedules if s["id"] == of)
+    ended = "" if status in ("running", "needs_you") else (started + timedelta(minutes=took)).isoformat()
+    return {"id": f"{started:%Y%m%d-%H%M%S}-{of}", "schedule": of, "name": s["name"], "folder": s["folder"],
+            "agent": "claude", "model": "opus", "effort": "high", "permission": "auto", "status": status,
+            "started": started.isoformat(), "ended": ended, "message": "", "session": f"session-{of}", "job": "1",
+            "home": "", **more}
+
+
+runs = [
+    run(0, "09:00", "morning-review", "done"),
+    run(0, "08:30", "dependency-check", "needs_you", message="Waiting for permission."),
+    run(-1, "17:00", "weekly-notes", "failed", took=0, session="", fix="trust",
+        message="Claude Code doesn't trust this folder yet.", model="sonnet"),
+    run(-1, "09:00", "morning-review", "done", took=6),
+    run(-2, "16:00", "dependency-check", "skipped", took=0, session="", message="The previous run was still working."),
+    run(-2, "09:00", "morning-review", "done", took=3),
+    run(-3, "09:00", "morning-review", "done", took=5),
+]
+for s in schedules:
+    s["last"] = next((r for r in runs if r["schedule"] == s["id"]), None)
+
+ANSWER = """Four commits yesterday, all in the checkout. **One needs you before it ships.**
+
+## Risky
+
+- `cart/discount.ts` rounds each line *before* adding them up, so an order with many small items can be a cent off. The old code rounded once, at the end.
+
+```ts
+const total = round(sum(lines.map(price)))
+```
+
+## Half finished
+
+The gift card field is hidden behind a flag, and nothing turns it on yet.
+
+## Do first
+
+1. Fix the rounding in `cart/discount.ts`
+2. Decide if the gift card ships this week
+3. Turn the `TODO` about expired sessions into an issue"""
+THREAD = [
+    {"role": "you", "text": REVIEW, "at": ""},
+    {"role": "agent", "text": "I'll start with the log, then read what changed.", "at": ""},
+    {"role": "tool", "text": "Bash Show yesterday's commits", "at": ""},
+    {"role": "tool", "text": "Read cart/discount.ts", "at": ""},
+    {"role": "tool", "text": "Read checkout/giftcard.ts", "at": ""},
+    {"role": "agent", "text": ANSWER, "at": ""},
+]
+MODELS = [
+    {"id": "", "name": "Default (recommended)", "detail": "The model Claude picks for your plan", "efforts": ["low", "medium", "high"], "auto": True},
+    {"id": "opus", "name": "Opus", "detail": "For complex work", "efforts": ["low", "medium", "high"], "auto": True},
+    {"id": "haiku", "name": "Haiku", "detail": "Fastest for quick answers", "efforts": [], "auto": False},
+]
+PERMISSIONS = [{"id": id, "name": id} for id in ("", "auto", "acceptEdits", "plan", "manual", "dontAsk", "bypassPermissions")]
+
+
+def option(name, otherwise):
+    return arguments[arguments.index(name) + 1] if name in arguments else otherwise
+
+
+def upcoming():
+    first = datetime.fromisoformat(option("--start", now.date().isoformat())).date()
+    found = []
+    for day in (first + timedelta(days=n) for n in range(int(option("--days", 7)))):
+        for s in schedules:
+            if not s["enabled"] or s["needs_approval"] or (day.weekday() + 1) % 7 not in s["when"].get("days", []):
+                continue
+            times = [t for t in (at((day - now.date()).days, clock) for clock in s["when"]["times"]) if t > now]
+            if times:
+                found.append({"schedule": s["id"], "name": s["name"], "day": day.isoformat(), "count": len(times),
+                              "times": [t.isoformat() for t in times]})
+    return found
+
+
+def search():
+    words = arguments[-1].lower().split()
+    text = " ".join(m["text"] for m in THREAD).lower()
+    return [{"id": r["id"], "line": "" if all(w in r["name"].lower() for w in words) else "…rounds each line before adding them up, so an order with…"}
+            for r in runs if all(w in r["name"].lower() or r["schedule"] == "morning-review" and w in text for w in words)]
+
+
+answers = {
+    "state": lambda: {"version": 1, "schedules": schedules, "runs": runs, "loggedOut": True},
+    "runs": lambda: runs,
+    "options": lambda: {"default": "claude", "agents": [{"id": "claude", "name": "Claude Code", "models": MODELS, "permissions": PERMISSIONS, "error": ""}]},
+    "thread": lambda: THREAD if "morning-review" in arguments[-1] else THREAD[:1],
+    "search": search,
+    "upcoming": upcoming,
+    "preview": lambda: {"error": "", "next": [at(n, "09:00").isoformat() for n in (1, 2, 3)], "problem": None},
+    "save": lambda: {"id": "saved"},
+}
+print(json.dumps(answers.get(command, dict)()))

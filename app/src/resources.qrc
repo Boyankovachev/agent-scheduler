@@ -1,0 +1,25 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Ask.qml">Ask.qml</file>
+        <file alias="Bar.qml">Bar.qml</file>
+        <file alias="Btn.qml">Btn.qml</file>
+        <file alias="CalendarView.qml">CalendarView.qml</file>
+        <file alias="Entry.qml">Entry.qml</file>
+        <file alias="Field.qml">Field.qml</file>
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="Pick.qml">Pick.qml</file>
+        <file alias="RunsView.qml">RunsView.qml</file>
+        <file alias="ScheduleForm.qml">ScheduleForm.qml</file>
+        <file alias="SchedulesView.qml">SchedulesView.qml</file>
+        <file alias="SideItem.qml">SideItem.qml</file>
+        <file alias="Sidebar.qml">Sidebar.qml</file>
+        <file alias="ThreadPane.qml">ThreadPane.qml</file>
+        <file alias="Tip.qml">Tip.qml</file>
+        <file alias="Toggle.qml">Toggle.qml</file>
+        <file alias="Txt.qml">Txt.qml</file>
+        <file alias="Words.qml">Words.qml</file>
+        <file alias="Drafts.js">Drafts.js</file>
+        <file alias="agent-scheduler-app.svg">../share/agent-scheduler-app.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+    </qresource>
+</RCC>
