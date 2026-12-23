@@ -27,6 +27,8 @@ SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 NOTE = re.compile(r"<(system-reminder|command-|local-command|task-notification|bash-)")
 # What to say about a tool call, the first of these it has.
 TOOL_ABOUT = ("description", "file_path", "path", "pattern", "query", "url", "command", "skill", "prompt")
+# Where whoever manages the computer sets what Claude may do.
+MANAGED = Path("/etc/claude-code")
 OPTIONS_MAX_AGE = 24 * 60 * 60
 
 PERMISSIONS = [
@@ -155,11 +157,16 @@ class Claude(Agent):
                 return False  # a repository needs trust of its own
         return False
 
-    def unrestricted(self, permission: str) -> bool:
-        if not permission:
-            rules = self._config_file("settings.json").get("permissions")
-            permission = str(rules.get("defaultMode") or "") if isinstance(rules, dict) else ""
-        return permission == "bypassPermissions"
+    def unrestricted(self, permission: str, folder: str) -> bool:
+        if permission:
+            return permission == "bypassPermissions"
+        # Yours, the folder's and the system's. Claude has rules for which one
+        # wins, and they change; here any one is enough.
+        settings = [self._config_file("settings.json"),
+                    *(store.read_json(Path(folder, ".claude", name)) for name in ("settings.json", "settings.local.json")),
+                    *map(store.read_json, [MANAGED / "managed-settings.json", *MANAGED.glob("managed-settings.d/*.json")])]
+        rules = [s["permissions"] for s in settings if isinstance(s, dict) and isinstance(s.get("permissions"), dict)]
+        return any(r.get("defaultMode") == "bypassPermissions" for r in rules)
 
     # ---- Running
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from . import paths, schedule, store
+from . import approval, paths, schedule, store
 from .schedulers import SCHEDULER
 from .schedulers.systemd import active
 
@@ -26,7 +26,7 @@ def build(timers: bool = True) -> dict:
         except schedule.ScheduleError as error:
             coming, described = [], str(error)
         schedules.append({**s, "next": coming[0] if coming else "", "described": described, "last": last.get(s["id"]),
-                          "blocked": blocked, "seen": store.fingerprint(s)})
+                          "blocked": blocked, "needs_approval": s["enabled"] and approval.waits(s)})
     return {
         "version": 1,
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),

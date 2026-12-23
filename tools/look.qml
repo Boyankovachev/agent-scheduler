@@ -11,6 +11,8 @@ ShellRoot {
 
   readonly property var steps: JSON.parse(Quickshell.env("LOOK_STEPS"))
   property int step: -1
+  property var asking: null  // the schedule the approval window is drawn for
+  readonly property alias approval: approval
 
   function at(days, hours, minutes) {
     var date = new Date()
@@ -40,7 +42,7 @@ ShellRoot {
     property var schedules: [
       sample("review", "Morning review", { type: "simple", days: [1, 2, 3, 4, 5], times: ["09:00"] }, "webshop", root.at(1, 9, 0), runs[1], {}),
       sample("deps", "Dependency check", { type: "simple", days: [1, 4], times: ["08:30", "16:00"] }, "webshop", root.at(2, 8, 30), runs[0], { added_by: "Claude Code" }),
-      sample("clean", "Clean up old branches", { type: "cron", cron: "0 18 * * 5" }, "webshop", "", null, { added_by: "Claude Code", needs_approval: true, permission: "bypassPermissions", seen: "f00d" }),
+      sample("clean", "Clean up old branches", { type: "cron", cron: "0 18 * * 5" }, "webshop", "", null, { added_by: "Claude Code", needs_approval: true, permission: "bypassPermissions" }),
       sample("notes", "Weekly notes", { type: "simple", days: [0], times: ["17:00"] }, "notes", "", runs[2], { enabled: false })
     ]
     property var options: ({
@@ -69,6 +71,7 @@ ShellRoot {
       if (command[0] === "preview") done({ error: input.when.cron === "bad" ? "A cron expression has 5 fields." : "", next: [root.at(1, 9, 0), root.at(2, 9, 0), root.at(3, 9, 0)], problem: problem })
       else done({})
     }
+    function approve(id) { act(["approve", id]) }
     function pick(folder, start, done) { done([]) }
   }
 
@@ -81,7 +84,7 @@ ShellRoot {
     Rectangle {
       id: card
       width: Style.space(460) + Style.spacing.popupPadding * 2
-      height: view.implicitHeight + Style.spacing.popupPadding * 2
+      height: (approval.item || view).implicitHeight + Style.spacing.popupPadding * 2
       color: Commons.Color.popups.background
       border.color: Commons.Color.popups.border
       border.width: 2
@@ -91,8 +94,24 @@ ShellRoot {
         id: view
         anchors.fill: parent
         anchors.margins: Style.spacing.popupPadding
+        visible: root.asking === null
         service: fake
         strings: words
+      }
+
+      Loader {
+        id: approval
+        anchors.fill: parent
+        anchors.margins: Style.spacing.popupPadding
+        active: root.asking !== null
+        focus: active
+        sourceComponent: Approval {
+          focus: true
+          schedule: root.asking
+          strings: words
+          home: fake.home
+          onAnswered: function(approved) { fake.log = fake.log.concat(["answered " + approved]) }
+        }
       }
     }
   }

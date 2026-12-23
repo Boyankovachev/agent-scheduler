@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import agents, notify, paths, schedule, store, summary
+from . import agents, approval, notify, paths, schedule, store, summary
 from .agents import AgentError, Launch
 from .schedulers import SCHEDULER
 
@@ -27,8 +27,9 @@ def run(schedule_id: str, manual: bool = False) -> dict:
     # Timers we didn't make are left alone, so one can still call this.
     if not manual and not s["enabled"]:
         raise schedule.ScheduleError(f"“{s['name']}” is turned off.")
-    if s["needs_approval"] or not s["approved"] and agents.unrestricted(s["agent"], s["permission"]):
-        _hold(s)
+    if approval.waits(s):
+        if not manual:
+            sync_timers()
         raise schedule.ScheduleError(f"“{s['name']}” is waiting for your approval.")
     record = store.new_run(s, manual=manual)
     try:
@@ -55,20 +56,25 @@ def run(schedule_id: str, manual: bool = False) -> dict:
     return record
 
 
-def _hold(s: dict) -> None:
-    """Hold back a schedule an agent wrote, that came to bypass permissions since.
+def sync_timers(restart: str = "") -> None:
+    """Make the timers match the schedules, and say so when that puts one on hold.
 
-    That can happen without anyone touching it, when it follows the user's own
-    settings or default agent and those change.
+    A schedule can come to need approval without anyone touching it: when it
+    follows Claude's settings or the default agent and those change, or when it
+    was approved by 0.2.0. `restart` is the one being changed right now, where
+    whoever changes it is told directly.
     """
-    if s["needs_approval"]:
-        return
     with store.lock():
-        store.change_schedule(s["id"], needs_approval=True)
-        SCHEDULER.sync(store.list_schedules())
-        summary.write()
-    notify.send("added", f"{s['name']} is on hold",
-                "It would now run without asking for permission. Approve it in the panel first.")
+        schedules = store.list_schedules()
+        held = [s for s in schedules if s["enabled"] and s["id"] != restart and SCHEDULER.has_timer(s) and approval.waits(s)]
+        try:
+            SCHEDULER.sync(schedules, restart=restart)
+            summary.write()
+        finally:  # a timer that is gone won't be noticed again
+            for s in held:
+                if not SCHEDULER.has_timer(s):
+                    notify.send("added", f"{s['name']} is on hold",
+                                "It would run without asking for permission. Approve it in the panel first.")
 
 
 def _skip_reason(s: dict, record: dict) -> str:

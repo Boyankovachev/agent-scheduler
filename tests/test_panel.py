@@ -41,13 +41,17 @@ STEPS = [
      "fix trust /home/you/Notes --agent claude"),
     ("one that needs approval can't be run", f"press(['1', 'Down', 'Down', 'Down', 'r']); return [view.row, {LAST}.slice(0, 3)]",
      [2, "fix"]),
-    ("approving shows the prompt first",
-     f"press(['Right', 'Right', 'Right', 'Return']); return [view.draft.name, {LAST}.slice(0, 7)]",
-     ["Clean up old branches", "preview"]),
-    ("and approves what was read, whatever it says by now",
-     "service.schedules = service.schedules.map(function(s) { return s.id === 'clean' ? Object.assign({}, s, {prompt: 'Other', seen: 'beef'}) : s });"
-     f"press(['Backtab', 'Return']); return [view.editing, {LAST}]", [False, "approve clean --seen f00d undefined"]),
+    ("Review has the engine ask", f"press(['Right', 'Right', 'Right', 'Return']); return {LAST}", "approve clean"),
     ("the last line is the logged-out switch", f"press(['Down', 'Down', 'Return']); return {LAST}", "logged-out off"),
+    ("approving starts at no, and yes can't be reached yet",
+     f"root.asking = Object.assign({{}}, service.schedules[2], {{prompt: Array(60).join('x\\n')}}); press(['Tab', 'Right', 'Return']);"
+     f"return {LAST}", "answered false"),
+    ("reading to the end isn't enough in the first moment",
+     f"press(['End', 'Right', 'Return']); return [root.approval.item.reachedEnd, root.approval.item.ready, {LAST}]",
+     [True, False, "answered false"]),
+    ("then it can be approved",
+     f"root.approval.item.rested = true; press(['Right', 'Return']); return {LAST}", "answered true"),
+    ("Escape is no", f"press(['Escape']); return {LAST}", "answered false"),
 ]
 
 

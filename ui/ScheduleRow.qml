@@ -70,7 +70,7 @@ CursorSurface {
         onToggled: root.view.perform("switch", root.schedule)
       }
 
-      // Opens it, so the prompt is in sight when approving.
+      // Opens a window that shows all of it, and asks there.
       Button {
         id: review
         visible: root.waiting
@@ -100,7 +100,7 @@ CursorSurface {
     PlainText {
       visible: root.waiting
       width: parent.width - Style.space(6)
-      text: root.view.strings.t("schedule.waiting").arg(root.schedule.added_by || root.view.strings.t("schedule.anAgent"))
+      text: root.view.strings.t("schedule.waiting")
       color: root.view.urgent
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.WordWrap

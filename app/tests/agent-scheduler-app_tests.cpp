@@ -715,7 +715,7 @@ private slots:
         QCOMPARE(saved.value("when").toObject().value("times").toArray(), QJsonArray({"09:00"}));
         QCOMPARE(saved.value("files").toArray().size(), 1);
         // These are the engine's to decide.
-        for (const char *key : {"approved", "needs_approval", "enabled", "added_by"})
+        for (const char *key : {"needs_approval", "enabled", "added_by"})
             QVERIFY2(!saved.contains(key), key);
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
@@ -757,48 +757,18 @@ private slots:
         QTRY_COMPARE(w.fake.calls("remove").size(), 2);
     }
 
-    void approvingShowsThePromptFirst() {
+    void theEngineAsksForApproval() {
         Window w;
         QVERIFY(w.ready());
         w.key(Qt::Key_3);
-        w.key(Qt::Key_Down);
-        w.key(Qt::Key_Down);
-        w.key(Qt::Key_Return);
-        QTRY_VERIFY(w.find("approve")->isVisible());
-        QCOMPARE(w.find("formPrompt")->property("text").toString(), QString("Delete every merged branch, here and on the server."));
-        QVERIFY(w.fake.calls("approve").isEmpty());
-        QTest::qWait(50);
-        w.click(w.find("approve"));
-        QTRY_COMPARE(w.fake.calls("approve"), QList<QStringList>({{"clean-up", "--seen", "seen-clean-up"}}));
-    }
-
-    void approvesOnlyWhatWasShown() {
-        Window w;
-        QVERIFY(w.ready());
-        w.key(Qt::Key_3);
-        w.key(Qt::Key_Down);
-        w.key(Qt::Key_Down);
-        w.key(Qt::Key_Return);
-        QTRY_VERIFY(w.find("approve")->isVisible());
-        // An agent changes it while the old prompt is on screen.
-        QVariantList changed = w.backend.allSchedules();
-        for (QVariant &schedule : changed) {
-            QVariantMap now = schedule.toMap();
-            if (now.value("id") == "clean-up") {
-                now["prompt"] = "Something else";
-                now["seen"] = "newer";
-            }
-            schedule = now;
-        }
-        QVERIFY(write(w.dir.path() + "/summary.json", QJsonDocument::fromVariant(QVariantMap{{"schedules", changed}}).toJson()));
-        QTRY_COMPARE(w.backend.schedule("clean-up").value("seen").toString(), QString("newer"));
-        QVERIFY(write(w.fake.dir.filePath("approve.error"), "Read it again before you approve it."));
-        w.click(w.find("approve"));
-        QTRY_COMPARE(w.fake.calls("approve"), QList<QStringList>({{"clean-up", "--seen", "seen-clean-up"}}));
-        QTRY_COMPARE(w.find("error")->property("text").toString(), QString("Read it again before you approve it."));
-        // And opening it again shows what it says now.
-        w.key(Qt::Key_Return);
-        QTRY_COMPARE(w.find("formPrompt")->property("text").toString(), QString("Something else"));
+        QTRY_VERIFY(w.find("review") != nullptr);
+        w.backend.approve("clean-up");
+        QTRY_COMPARE(w.fake.calls("approve"), QList<QStringList>({{"clean-up"}}));
+        // Turning several back on asks about each.
+        QVERIFY(write(w.fake.dir.filePath("approve.error"), "It wasn't approved."));
+        w.backend.act("resume", {"weekly-notes", "morning-review"});
+        QTRY_COMPARE(w.fake.calls("approve").size(), 3);
+        QTRY_COMPARE(w.find("error")->property("text").toString(), QString("It wasn't approved."));
     }
 
     void deletingOthersKeepsTheForm() {

@@ -23,6 +23,7 @@ Item {
   property string error: ""
   property int running: 0
   property bool picking: false
+  property bool asking: false
   readonly property bool busy: running > 0
 
   function parse(text) {
@@ -70,6 +71,17 @@ Item {
       done(paths)
     }, undefined, function(message) {
       root.picking = false
+      root.error = message
+    })
+  }
+
+  // Waits until you answered in the window that opens. One at a time.
+  function approve(id) {
+    if (root.asking) return
+    root.asking = true
+    root.error = ""
+    call(["approve", id], function() { root.asking = false }, undefined, function(message) {
+      root.asking = false
       root.error = message
     })
   }

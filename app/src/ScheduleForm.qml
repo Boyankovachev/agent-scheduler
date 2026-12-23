@@ -10,7 +10,6 @@ Item {
 
     property var draft: Drafts.blank("")
     property var before: draft
-    property var original: ({})  // the saved schedule, empty for a new one
     property bool advanced: false
     property var sent: null  // what is being saved, and the number of that save
     readonly property bool saving: sent !== null
@@ -31,11 +30,9 @@ Item {
     readonly property bool bypassProblem: problem.fix === "bypass"
 
     function load(schedule) {
-        original = schedule
         start(Drafts.draftOf(schedule, words.path))
     }
     function blank(folder) {
-        original = ({})
         start(Drafts.blank(words.path(folder)))
     }
     function start(from) {
@@ -140,34 +137,6 @@ Item {
                 x: 20
                 width: page.width - 40
                 spacing: 18
-
-                Rectangle {
-                    visible: root.original.needs_approval === true
-                    Layout.fillWidth: true
-                    implicitHeight: ask.implicitHeight + 24
-                    radius: theme.radius
-                    color: Qt.alpha(theme.colors.red, 0.1)
-                    border.color: theme.colors.red
-                    ColumnLayout {
-                        id: ask
-                        x: 12
-                        y: 12
-                        width: parent.width - 24
-                        spacing: 10
-                        Txt {
-                            Layout.fillWidth: true
-                            text: qsTr("%1 added this, and it may do anything without asking. Read the prompt before you approve it.").arg(root.original.added_by || qsTr("An agent"))
-                            wrapMode: Text.Wrap
-                        }
-                        Btn {
-                            objectName: "approve"
-                            // What is approved is what was saved, not what is typed here.
-                            enabled: !root.dirty
-                            text: qsTr("Approve")
-                            onClicked: { backend.approve(root.original.id, root.original.seen); root.closed() }
-                        }
-                    }
-                }
 
                 Field {
                     label: qsTr("Name")

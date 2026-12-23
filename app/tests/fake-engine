@@ -49,8 +49,8 @@ def when(days, *times):
 def schedule(id, name, folder, runs_when, prompt, **more):
     return {"id": id, "name": name, "folder": f"{HOME}/Projects/{folder}", "when": runs_when, "prompt": prompt,
             "agent": "default", "model": "", "effort": "high", "permission": "auto", "missed": "run",
-            "overlap": "skip", "workspace": "folder", "files": [], "enabled": True, "approved": True,
-            "needs_approval": False, "added_by": "", "next": "", "last": None, "seen": f"seen-{id}", **more}
+            "overlap": "skip", "workspace": "folder", "files": [], "enabled": True,
+            "needs_approval": False, "added_by": "", "next": "", "last": None, **more}
 
 
 REVIEW = "Look through yesterday's commits.\n\n- Anything risky or half finished?\n- Any TODO that should be an issue?\n\nEnd with the three things I should do first."
@@ -62,7 +62,7 @@ schedules = [
              files=[f"{HOME}/Notes/review-checklist.md"], next=at(1, "09:00").isoformat()),
     schedule("clean-up", "Clean up old branches", "webshop", {"type": "cron", "cron": "0 18 * * 5"},
              "Delete every merged branch, here and on the server.", permission="bypassPermissions",
-             approved=False, needs_approval=True, added_by="Claude Code"),
+             needs_approval=True, added_by="Claude Code"),
     schedule("weekly-notes", "Weekly notes", "notes", when([0], "17:00"), "Sort the notes of this week.", enabled=False),
 ]
 
@@ -158,6 +158,7 @@ answers = {
     "search": search,
     "upcoming": upcoming,
     "preview": lambda: {"error": "", "next": [at(n, "09:00").isoformat() for n in (1, 2, 3)], "problem": None},
-    "save": lambda: {"id": "saved"},
+    "save": lambda: {"id": "saved", "needs_approval": "bypassPermissions" in arguments[-1]},
+    "resume": lambda: {"id": arguments[-1], "needs_approval": True},
 }
 print(json.dumps(answers.get(command, dict)()))

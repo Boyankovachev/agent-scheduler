@@ -169,8 +169,8 @@ Item {
                             Accessible.name: line.modelData.name
                             onClicked: backend.act(line.modelData.enabled ? "pause" : "resume", [line.modelData.id])
                         }
-                        // Opens it, so the prompt is in sight when approving.
-                        Btn { visible: line.waits; focusPolicy: Qt.NoFocus; text: qsTr("Review"); onClicked: win.edit(line.modelData) }
+                        // Opens a window that shows all of it, and asks there.
+                        Btn { visible: line.waits; objectName: "review"; focusPolicy: Qt.NoFocus; text: qsTr("Review"); onClicked: backend.approve(line.modelData.id) }
                     }
                 }
 

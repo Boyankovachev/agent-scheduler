@@ -72,7 +72,18 @@ Then, in any Claude Code thread:
 
 > Schedule this for every weekday at 9.
 
-You get a notification for everything an agent adds or changes. A schedule that would run **without asking for permission** stays off until you approve it in the panel.
+You get a notification for everything an agent adds or changes.
+
+## Schedules that may do anything
+
+A schedule with *Bypass permissions* does whatever its prompt says while nobody is watching. So it stays off until you approve it, whoever added it, you included:
+
+- A window shows its name, times, folder, files and whole prompt, and asks you. Panel, app and commands all lead to that window.
+- Your approval is for exactly what the window showed. After any change to the schedule, or after turning it off and on again, you're asked again. Attached files are given to each run as they are at that moment, so changing what's in them doesn't ask again.
+- Approvals are kept apart from the schedules, and are checked again each time a run starts.
+- It also counts when a schedule follows Claude settings that bypass permissions, yours, the folder's or the system's.
+
+This is there to make sure you know, and it isn't a lock. A program that already runs as you, and sets out to get around it, could forge an approval. It could also start Claude without Agent Scheduler.
 
 ## Good to know
 
@@ -109,7 +120,7 @@ Yes. Everything the panel does is one command away:
 | Where | What |
 |---|---|
 | `~/.config/agent-scheduler/` | Your schedules |
-| `~/.local/state/agent-scheduler/` | The last 200 runs, with their copies of attached files |
+| `~/.local/state/agent-scheduler/` | The last 200 runs, with their copies of attached files, and your approvals |
 | `~/.cache/agent-scheduler/` | The list of models |
 | `~/.cache/agent-scheduler-app/` | The desktop app's build, if you install it. Removing the app deletes this folder |
 | `~/.config/systemd/user/agent-scheduler*` | One timer per schedule |

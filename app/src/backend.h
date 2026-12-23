@@ -97,8 +97,8 @@ public:
 
     // One command on each of these ids: pause, resume, run-now, remove.
     Q_INVOKABLE void act(const QString &verb, const QStringList &ids);
-    // `seen` stands for the version that was read. The engine refuses any other.
-    Q_INVOKABLE void approve(const QString &id, const QString &seen);
+    // Has the engine ask in a window of its own, one schedule after another.
+    Q_INVOKABLE void approve(const QString &id);
     Q_INVOKABLE void open(const QString &run, bool desktop);
     Q_INVOKABLE void fix(const QString &what, const QString &folder, const QString &agent);
     Q_INVOKABLE void setLoggedOut(bool on);
@@ -136,6 +136,9 @@ private:
     void rebuildWeek();
     void updateRun();
     void search();
+    void askFor(const QString &id);
+    void approveNext();
+    void approveIfNeeded(const QJsonValue &schedule);
     bool shows(const QVariantMap &run) const;
 
     Engine *m_engine;
@@ -146,6 +149,7 @@ private:
 
     QString m_problem;
     QString m_error;
+    QStringList m_toApprove;  // the first is being asked about now
     bool m_ready = false;
     bool m_loggedOut = false;
     QVariantList m_schedules, m_runs;
