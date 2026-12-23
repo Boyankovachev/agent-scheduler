@@ -131,7 +131,7 @@ function changed(draft, before) {
 }
 
 // The buttons of a line, in order. The last one of a schedule is its switch,
-// or the one that opens it for approval.
+// or the one that asks you to approve it.
 function scheduleActions(s) {
   if (!s) return []
   return s.needs_approval ? ["edit", "delete", "review"] : ["run", "edit", "delete", "switch"]

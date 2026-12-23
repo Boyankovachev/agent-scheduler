@@ -36,6 +36,10 @@ def runs() -> Path:
     return state() / "runs"
 
 
+def approvals() -> Path:
+    return state() / "approvals"
+
+
 def summary() -> Path:
     """What the panel shows, rewritten after every change so it can just watch it."""
     return state() / "summary.json"

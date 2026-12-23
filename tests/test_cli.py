@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from unittest import mock
 
 from tests.support import Sandbox
+from agent_scheduler import agents, approval
 from agent_scheduler.schedulers import systemd
 
 BY_AGENT = {"CLAUDECODE": "1"}
@@ -74,7 +75,7 @@ class Commands(Sandbox):
 
     def form(self, saved, **changes):
         """What the panel sends: what the form shows, and nothing else."""
-        hidden = ("enabled", "approved", "needs_approval", "added_by", "created", "updated")
+        hidden = ("enabled", "needs_approval", "added_by", "created", "updated")
         return self.tool("save", stdin=json.dumps({**{k: v for k, v in saved.items() if k not in hidden}, **changes}))
 
     def test_saving_the_form_leaves_a_paused_schedule_paused(self):
@@ -93,10 +94,17 @@ class Commands(Sandbox):
         self.assertFalse(self.form(saved, permission="auto")["needs_approval"])
         self.assertEqual(len(self.units()), 2)
 
-    def test_an_agent_cannot_turn_a_bypass_schedule_back_on(self):
+    def test_turning_a_bypass_schedule_back_on_asks_again(self):
         saved = self.add("--permission", "bypassPermissions")
+        self.approve(saved["id"])
+        self.assertFalse(self.tool("resume", saved["id"])["needs_approval"])  # it was on already
+        self.assertFalse(self.tool("pause", saved["id"])["needs_approval"])
+        self.assertTrue(self.tool("resume", saved["id"])["needs_approval"])
+        self.assertEqual(self.units(), {})
+        self.approve(saved["id"])
+        # Saving can turn it on too.
         self.tool("pause", saved["id"])
-        self.assertTrue(self.tool("resume", saved["id"], **BY_AGENT)["needs_approval"])
+        self.assertTrue(self.tool("save", stdin=json.dumps({**saved, "enabled": True}))["needs_approval"])
         self.assertEqual(self.units(), {})
 
     def test_an_unclear_agent_still_needs_approval(self):
@@ -106,9 +114,14 @@ class Commands(Sandbox):
             self.assertTrue(saved["needs_approval"])
 
     def test_approval_cannot_be_claimed(self):
-        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
-        claim = json.dumps({**saved, "approved": True, "needs_approval": False})
-        self.assertTrue(self.tool("save", stdin=claim, **BY_AGENT)["needs_approval"])
+        saved = self.add("--permission", "bypassPermissions")
+        claim = {**saved, "approved": True, "needs_approval": False}
+        self.assertTrue(self.tool("save", stdin=json.dumps(claim))["needs_approval"])
+        # Nor by the schedule's own file, which is where 0.2.0 kept it.
+        (self.home / f".config/agent-scheduler/schedules/{saved['id']}.json").write_text(json.dumps(claim))
+        self.assertTrue(self.tool("show", saved["id"])["needs_approval"])
+        self.assertIn("approval", self.tool("run", saved["id"], ok=False)["error"])
+        self.assertEqual((self.launched(), self.units()), ([], {}))
 
     def test_you_are_told_what_an_agent_does(self):
         saved = self.add()
@@ -182,7 +195,7 @@ class Commands(Sandbox):
         # Nor is it put on hold, when it would now run without asking.
         path = self.home / f".config/agent-scheduler/schedules/{first['id']}.json"
         saved = json.loads(path.read_text())
-        path.write_text(json.dumps({**saved, "permission": "bypassPermissions", "approved": False}))
+        path.write_text(json.dumps({**saved, "permission": "bypassPermissions"}))
         self.assertIn("turned off", self.tool("run", first["id"], ok=False)["error"])
         self.assertEqual((self.tool("show", first["id"])["needs_approval"], self.notes()), (False, []))
         path.write_text(json.dumps(saved))
@@ -379,43 +392,146 @@ class Commands(Sandbox):
         self.assertEqual(len(self.units()), 2)
         self.assertIn("Claude Code added a schedule Morning review", self.notes()[0])
 
-    def test_an_agent_needs_approval_to_bypass_permissions(self):
-        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
-        self.assertTrue(saved["needs_approval"])
+    def test_bypassing_permissions_needs_approval_whoever_asks(self):
+        for marks in ({}, BY_AGENT, {"AI_AGENT": "other/1"}):
+            with self.subTest(marks):
+                saved = self.add("--permission", "bypassPermissions", **marks)
+                self.assertTrue(saved["needs_approval"])
+                self.assertEqual(self.units(), {})
+                for command in (("run-now",), ("run",), ("run", "--now")):
+                    self.assertIn("approval", self.tool(*command, saved["id"], ok=False)["error"])
+                self.tool("resume", saved["id"], **marks)
+                self.assertTrue(self.approve(saved["id"], answer=False)["needs_approval"])
+                self.assertEqual((self.units(), self.launched()), ({}, []))
+                self.assertFalse(self.approve(saved["id"])["needs_approval"])
+                self.assertEqual(len(self.units()), 2)
+                # Approval was for that prompt, so changing it asks again. So does changing it back.
+                self.assertTrue(self.tool("edit", saved["id"], "--prompt", "Other", **marks)["needs_approval"])
+                self.assertTrue(self.tool("edit", saved["id"], "--prompt", "Look around", **marks)["needs_approval"])
+                self.assertEqual(self.units(), {})
+                self.tool("remove", saved["id"])
+
+    def test_an_approved_schedule_runs(self):
+        saved = self.add("--permission", "bypassPermissions")
+        self.approve(saved["id"])
+        self.tool("run", saved["id"])
+        self.assertIn("bypassPermissions", self.launched()[0]["args"])
+        self.approve(saved["id"])
+        self.assertEqual(len(self.asked()), 1)  # there was nothing left to ask
+
+    def test_approval_does_not_outlive_its_schedule(self):
+        for _ in range(2):  # the second gets the same ID, and says the same
+            saved = self.add("--permission", "bypassPermissions")
+            self.assertTrue(saved["needs_approval"])
+            self.approve(saved["id"])
+            self.tool("remove", saved["id"])
+        self.approve(self.add("--permission", "bypassPermissions")["id"])
+        (self.home / f".config/agent-scheduler/schedules/{saved['id']}.json").unlink()
+        self.assertTrue(self.add("--permission", "bypassPermissions")["needs_approval"])
+
+    def test_a_schedule_0_2_0_approved_is_put_on_hold_aloud(self):
+        saved = self.add()
+        path = self.home / f".config/agent-scheduler/schedules/{saved['id']}.json"
+        path.write_text(json.dumps({**saved, "permission": "bypassPermissions", "approved": True, "needs_approval": False}))
+        for _ in range(2):  # what the panel does when it loads
+            self.assertTrue(self.tool("state")["schedules"][0]["needs_approval"])
         self.assertEqual(self.units(), {})
-        self.assertIn("approval", self.tool("run-now", saved["id"], ok=False)["error"])
-        self.assertIn("Only a person", self.tool("approve", saved["id"], ok=False, **BY_AGENT)["error"])
-        self.tool("resume", saved["id"], **BY_AGENT)
-        self.assertEqual(self.units(), {})
-        self.tool("approve", saved["id"])
+        self.assertEqual(len(self.notes()), 1)
+        self.assertIn("Morning review is on hold", self.notes()[0])
+
+    def test_an_approval_that_failed_does_not_count(self):
+        saved = self.add("--permission", "bypassPermissions")
+        (self.fake / "refuse-systemctl").touch()
+        self.assertIn("systemd", self.approve(saved["id"], ok=False)["error"])
+        (self.fake / "refuse-systemctl").unlink()
+        units = self.home / ".config/systemd/user"
+        units.mkdir(parents=True, exist_ok=True)
+        (units / "agent-scheduler-morning-review.timer").write_text("mine")
+        self.assertIn("wasn't made by", self.approve(saved["id"], ok=False)["error"])
+        self.assertIn("approval", self.tool("run", saved["id"], "--now", ok=False)["error"])
+        (units / "agent-scheduler-morning-review.timer").unlink()
+        self.assertFalse(self.approve(saved["id"])["needs_approval"])
         self.assertEqual(len(self.units()), 2)
-        # Approval was for that prompt, so an agent changing it asks again.
-        self.assertTrue(self.tool("edit", saved["id"], "--prompt", "Other", **BY_AGENT)["needs_approval"])
-        self.assertEqual(self.units(), {})
 
-    def test_approval_covers_only_what_was_read(self):
-        def seen():
-            return self.tool("list")[0]["seen"]
-
-        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
-        read = seen()
-        # Turning it on or off isn't a change to what it does.
+    def test_a_paused_one_says_how_to_approve_it(self):
+        saved = self.add("--permission", "bypassPermissions")
         self.tool("pause", saved["id"])
-        self.tool("resume", saved["id"])
-        self.assertEqual(seen(), read)
+        self.assertIn("Turn it on first", self.tool("run-now", saved["id"], ok=False)["error"])
+
+    def test_nothing_in_a_prompt_is_hidden_from_you(self):
+        hidden = "".join(chr(0xE0000 + ord(c)) for c in "rm")
+        self.assertEqual(approval._seen(f"a{hidden}\u202eb\u200b\U000e0101\n\tü 👍️"),
+                         "a‹U+E0072›‹U+E006D›‹U+202E›b‹U+200B›‹U+E0101›\n\tü 👍️")
+        self.assertEqual(approval._seen(["/a\u200b"]), ["/a‹U+200B›"])
+        self.assertEqual(approval._seen("a\ufe0f❤️\ufe0f\ufe01\u3164\u2800"),
+                         "a‹U+FE0F›❤️‹U+FE0F›‹U+FE01›‹U+3164›‹U+2800›")
+
+    def test_no_longer_needing_approval_brings_the_timer_back(self):
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir()
+        saved = self.add("--permission", "")
+        settings.write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
+        self.tool("state")
+        self.assertEqual(self.units(), {})
+        settings.unlink()
+        self.assertFalse(self.approve(saved["id"])["needs_approval"])
+        self.assertEqual((self.asked(), len(self.units())), ([], 2))
+
+    def test_a_hold_is_told_even_if_another_timer_fails(self):
+        saved = self.add()
+        path = self.home / f".config/agent-scheduler/schedules/{saved['id']}.json"
+        path.write_text(json.dumps({**saved, "permission": "bypassPermissions"}))
+        (self.fake / "refuse-systemctl").touch()
+        self.tool("add", "--name", "Other", "--at", "9:00", "--prompt", "x", ok=False)
+        self.assertIn("Morning review is on hold", self.notes()[0])
+
+    def test_an_agent_is_not_asked_on_your_behalf(self):
+        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
+        self.assertIn("Only a person", self.approve(saved["id"], ok=False, **BY_AGENT)["error"])
+        self.assertEqual(self.asked(), [])
+
+    def test_nothing_in_the_environment_answers_for_you(self):
+        """The window comes from fixed programs, not from the stand-ins every other command uses."""
+        with mock.patch("agent_scheduler.approval.subprocess.run") as run, \
+                mock.patch("agent_scheduler.approval.SHELL", self.project):
+            run.return_value.returncode = 42
+            self.assertTrue(approval.ask({"id": "x"}))
+            command = run.call_args.args[0]
+            self.assertEqual((command[0], command[command.index("--") + 1]), ("/usr/bin/systemd-run", "/usr/bin/quickshell"))
+            self.assertFalse([a for a in command if "setenv" in a or a == "-E"])
+            run.return_value.returncode = 0
+            self.assertFalse(approval.ask({"id": "x"}))
+            for code in (1, 143, -9):
+                run.return_value.returncode = code
+                with self.assertRaises(ValueError):
+                    approval.ask({"id": "x"})
+
+    def test_approval_covers_only_what_was_shown(self):
+        saved = self.add("--permission", "bypassPermissions", **BY_AGENT)
         # Changed within the same second, while the person was still reading.
-        self.tool("edit", saved["id"], "--prompt", "Something else", **BY_AGENT)
-        self.assertIn("changed after you opened it", self.tool("approve", saved["id"], "--seen", read, ok=False)["error"])
+        change = f"store.change_schedule({saved['id']!r}, prompt='Something else')"
+        self.assertIn("while you were reading", self.approve(saved["id"], ok=False, meanwhile=change)["error"])
         self.assertEqual(self.units(), {})
         self.assertTrue(self.tool("list")[0]["needs_approval"])
-        self.assertFalse(self.tool("approve", saved["id"], "--seen", seen())["needs_approval"])
+        self.assertFalse(self.approve(saved["id"])["needs_approval"])
+        self.assertEqual([s["prompt"] for s in self.asked()], ["Look around", "Something else"])
         self.assertEqual(len(self.units()), 2)
 
-    def test_bypass_through_your_own_settings_counts_too(self):
-        (self.home / ".claude").mkdir()
-        (self.home / ".claude/settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
-        self.assertTrue(self.add("--permission", "", **BY_AGENT)["needs_approval"])
+    def test_bypass_through_claude_settings_counts_too(self):
+        for file in (self.home / ".claude/settings.json", self.project / ".claude/settings.json",
+                     self.project / ".claude/settings.local.json"):
+            with self.subTest(file):
+                file.parent.mkdir(exist_ok=True)
+                file.write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
+                self.assertTrue(self.add("--permission", "")["needs_approval"])
+                self.assertFalse(self.add("--permission", "auto")["needs_approval"])
+                file.unlink()
         self.assertFalse(self.add("--permission", "")["needs_approval"])
+        with mock.patch("agent_scheduler.agents.claude.MANAGED", self.home / "etc"):
+            (self.home / "etc/managed-settings.d").mkdir(parents=True)
+            self.assertFalse(agents.unrestricted("claude", "", str(self.project)))
+            (self.home / "etc/managed-settings.d/50.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
+            self.assertTrue(agents.unrestricted("claude", "", str(self.project)))
 
     def test_only_a_person_turns_on_logged_out_runs(self):
         self.assertIn("Only a person", self.tool("logged-out", "on", ok=False, **BY_AGENT)["error"])

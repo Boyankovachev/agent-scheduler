@@ -63,7 +63,9 @@ Panel {
     anchorItem: button
     owner: root
     bar: root.bar
-    open: root.opened
+    // Out of the way while the window that asks for approval is open, which
+    // this would lie on top of. Then it's back, with what came of it.
+    open: root.opened && !backend.asking
     // The file picker is a window of its own: let it have the keyboard, and
     // keep the half-filled form open behind it.
     yielding: backend.picking

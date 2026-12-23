@@ -21,7 +21,6 @@ PanelKeyCatcher {
 
   property string page: "schedules"
   property var draft: null
-  property var original: null  // the schedule as it was when the form opened
   readonly property bool editing: draft !== null
   property int row: -1
   property int column: 0
@@ -67,7 +66,6 @@ PanelKeyCatcher {
   function edit(schedule) {
     var last = service.schedules.length > 0 ? service.schedules[service.schedules.length - 1].folder : ""
     service.error = ""
-    original = schedule
     draft = schedule ? Model.draftOf(schedule, service.home) : Model.blank(Model.shortPath(last, service.home))
     body.contentY = 0
     Qt.callLater(focusForm)
@@ -80,15 +78,9 @@ PanelKeyCatcher {
     forceActiveFocus()
   }
 
-  // Approves what the form showed, which the engine compares with what is
-  // stored by now. Refused or not, the list says how it stands.
-  function approve() {
-    service.error = ""
-    service.call(["approve", original.id, "--seen", original.seen], leaveForm, undefined, function(message) {
-      root.leaveForm()
-      root.service.error = message
-    })
-  }
+  // Has the engine ask you, in a window of its own.
+  function approve(schedule) { service.approve(schedule.id) }
+  function approveIfNeeded(schedule) { if (schedule && schedule.needs_approval) approve(schedule) }
 
   function actionsOf(index) {
     if (page === "runs") return Model.runActions(rows[index], newestRuns)
@@ -97,10 +89,11 @@ PanelKeyCatcher {
   }
 
   function perform(action, item) {
-    if (action === "edit" || action === "review") edit(item)
+    if (action === "edit") edit(item)
+    else if (action === "review") approve(item)
     else if (action === "run") service.act(["run-now", item.id], function() { root.show("runs"); service.refresh() })
     else if (action === "delete") { doomed = item; confirm.selectedIndex = 0 }
-    else if (action === "switch") service.act([item.enabled ? "pause" : "resume", item.id])
+    else if (action === "switch") service.act([item.enabled ? "pause" : "resume", item.id], approveIfNeeded)
     else if (action === "loggedOut") service.act(["logged-out", service.loggedOut ? "off" : "on"])
     else if (action === "terminal") service.act(["open", item.id], function() { root.closeRequested() })
     else if (action === "desktop") service.act(["open", item.id, "--desktop"], function() { root.closeRequested() })
@@ -264,7 +257,6 @@ PanelKeyCatcher {
       visible: active
       sourceComponent: ScheduleForm {
         draft: root.draft
-        original: root.original
         service: root.service
         strings: root.strings
         locale: root.locale
@@ -272,8 +264,12 @@ PanelKeyCatcher {
         urgent: root.urgent
         fontFamily: root.fontFamily
         onRevealRequested: function(item) { root.reveal(item) }
-        onApproved: root.approve()
-        onSaved: { root.leaveForm(); root.show("schedules"); root.service.refresh() }
+        onSaved: function(schedule) {
+          root.leaveForm()
+          root.show("schedules")
+          root.service.refresh()
+          root.approveIfNeeded(schedule)
+        }
         onFixRequested: function(what, folder, agent) { root.service.act(["fix", what, folder, "--agent", agent], function() { root.closeRequested() }) }
         Keys.onPressed: function(event) {
           if (event.key === Qt.Key_Escape) root.closeRequested()

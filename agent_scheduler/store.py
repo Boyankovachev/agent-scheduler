@@ -36,12 +36,10 @@ DEFAULTS = {
     "workspace": "folder",
     "files": [],
     "enabled": True,
-    # Whether a person wrote or approved what this schedule does now, and
-    # whether it is held back until one does.
-    "approved": False,
-    "needs_approval": False,
     "added_by": "",
 }
+# 0.2.0 kept these in the schedule. Approvals now have records of their own.
+RETIRED = ("approved", "needs_approval")
 CHOICES = {
     "missed": ("run", "skip"),
     "overlap": ("skip", "allow"),
@@ -160,8 +158,7 @@ def validate(raw: dict) -> dict:
         if value not in allowed:
             raise ScheduleError(f"“{value}” isn't a choice for {key}. Use {' or '.join(allowed)}.")
         clean[key] = value
-    for key in ("enabled", "approved", "needs_approval"):
-        clean[key] = bool(raw.get(key, clean[key]))
+    clean["enabled"] = bool(raw.get("enabled", clean["enabled"]))
     return clean
 
 
@@ -208,7 +205,7 @@ def get_schedule(schedule_id: str) -> dict:
     found = read_json(_schedule_path(schedule_id))
     if not isinstance(found, dict):
         raise NotFound(f"There is no schedule called “{schedule_id}”.")
-    return {**DEFAULTS, **found, "id": schedule_id}
+    return {**DEFAULTS, **{k: v for k, v in found.items() if k not in RETIRED}, "id": schedule_id}
 
 
 def list_schedules() -> list[dict]:
@@ -220,11 +217,11 @@ def list_schedules() -> list[dict]:
 
 
 def fingerprint(s: dict) -> str:
-    """Stands for what a schedule does, so approving it covers what was read and nothing else.
+    """Stands for what a schedule does, so approving it covers what was shown and nothing else.
 
     A time wouldn't do: two changes can happen within the same second.
     """
-    switches = ("enabled", "approved", "needs_approval", "created", "updated")
+    switches = ("enabled", "created", "updated")
     does = {key: value for key, value in s.items() if key not in switches}
     return hashlib.sha256(json.dumps(does, sort_keys=True).encode()).hexdigest()[:32]
 

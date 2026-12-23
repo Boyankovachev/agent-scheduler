@@ -26,13 +26,16 @@ def default_id() -> str:
     return done.stdout.strip()
 
 
-def unrestricted(choice: str, permission: str) -> bool:
+def unrestricted(choice: str, permission: str, folder: str) -> bool:
     """Whether a run could do anything without asking.
 
     If it isn't clear which agent that would be, any that could counts.
     """
+    free = [agent for agent in AGENTS.values() if agent.unrestricted(permission, folder)]
+    if not free:
+        return False
     chosen = AGENTS.get(default_id() if choice in ("", "default") else choice)
-    return any(agent.unrestricted(permission) for agent in ([chosen] if chosen else AGENTS.values()))
+    return chosen is None or chosen in free
 
 
 def resolve(choice: str) -> Agent:

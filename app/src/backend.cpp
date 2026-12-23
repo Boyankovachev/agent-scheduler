@@ -487,15 +487,39 @@ void Backend::rebuildWeek() {
 void Backend::act(const QString &verb, const QStringList &ids) {
     setError({});
     for (const QString &id : ids)
-        m_engine->call({verb, id}, [this](const QJsonValue &, const QString &error) {
+        m_engine->call({verb, id}, [this](const QJsonValue &answer, const QString &error) {
             if (!error.isEmpty())
                 setError(error);
+            approveIfNeeded(answer);
         });
 }
 
-void Backend::approve(const QString &id, const QString &seen) {
+void Backend::approve(const QString &id) {
     setError({});
-    m_engine->call({"approve", id, "--seen", seen}, [this](const QJsonValue &, const QString &error) { setError(error); });
+    askFor(id);
+}
+
+void Backend::askFor(const QString &id) {
+    if (m_toApprove.contains(id))
+        return;
+    m_toApprove << id;
+    if (m_toApprove.size() == 1)
+        approveNext();
+}
+
+void Backend::approveNext() {
+    m_engine->call({"approve", m_toApprove.first()}, [this](const QJsonValue &, const QString &error) {
+        if (!error.isEmpty())
+            setError(error);
+        m_toApprove.removeFirst();
+        if (!m_toApprove.isEmpty())
+            approveNext();
+    });
+}
+
+void Backend::approveIfNeeded(const QJsonValue &schedule) {
+    if (schedule["needs_approval"].toBool())
+        askFor(schedule["id"].toString());
 }
 
 void Backend::open(const QString &run, bool desktop) {
@@ -540,6 +564,7 @@ int Backend::save(const QVariantMap &draft) {
             emit saved(asked, answer.toObject().value("id").toString());
         else
             emit notSaved(asked);
+        approveIfNeeded(answer);
     }, QJsonDocument(QJsonObject::fromVariantMap(draft)).toJson(QJsonDocument::Compact));
     return asked;
 }

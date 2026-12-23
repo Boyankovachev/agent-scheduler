@@ -6,7 +6,7 @@ import time
 from unittest import mock
 
 from tests.support import Sandbox
-from agent_scheduler import agents, runner, store
+from agent_scheduler import agents, approval, runner, store
 
 
 class Runs(Sandbox):
@@ -127,15 +127,19 @@ class Runs(Sandbox):
         self.assertEqual(store.get_run(record["id"])["session"], "00000001-session")
 
     def test_held_back_when_it_comes_to_bypass_permissions(self):
-        s = self.make(permission="", approved=False)
+        s = self.make(permission="")
         (self.home / ".claude").mkdir()
+        runner.sync_timers()
         (self.home / ".claude/settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
         with self.assertRaises(ValueError):
             self.start(s)
-        self.assertTrue(store.get_schedule(s["id"])["needs_approval"])
+        self.assertTrue(approval.waits(store.get_schedule(s["id"])))
         self.assertEqual(self.launched(), [])
+        with self.assertRaises(ValueError):
+            self.start(s)
+        self.assertEqual(len(self.log("omarchy-notification-send")), 1)  # said once
         self.assertIn("on hold", " ".join(self.log("omarchy-notification-send")[0]))
-        store.change_schedule(s["id"], approved=True, needs_approval=False)
+        approval.grant(store.get_schedule(s["id"]))
         self.assertEqual(self.start(s)["status"], "running")
 
     def test_a_finished_run_stays_finished(self):
@@ -158,7 +162,7 @@ class Runs(Sandbox):
                     self.assertEqual(self.start(self.make(missed=missed, overlap="allow"))["status"], expected)
 
     def test_waiting_for_approval_never_runs(self):
-        s = self.make(needs_approval=True)
+        s = self.make(permission="bypassPermissions")
         with self.assertRaises(ValueError):
             self.start(s, manual=True)
         self.assertEqual(self.launched(), [])

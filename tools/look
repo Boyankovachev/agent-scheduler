@@ -26,7 +26,9 @@ VIEWS = {
     "blocked": "view.doomed = null; view.show('schedules'); service.schedules = service.schedules.map(function(s) { return s.id === 'review'"
                " ? Object.assign({}, s, {next: '', blocked: \"/home/you/.config/systemd/user/agent-scheduler@.service wasn't made by"
                " Agent Scheduler, so it was left alone. Move or rename it, then try again.\"}) : s })",
-    "empty": "view.doomed = null; service.schedules = []; view.show('schedules')",
+    "approval": "root.asking = service.schedules[2]",
+    "approval-long": "root.asking = null; root.asking = Object.assign({}, service.schedules[2], {prompt: Array(40).join('Delete every merged branch, here and on the server.\\n')})",
+    "empty": "root.asking = null; view.doomed = null; service.schedules = []; view.show('schedules')",
 }
 
 # Without pictures: --keys FILE runs a list of {name, run} steps, for the tests.

@@ -134,6 +134,23 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         return json.loads(done.stdout)
 
+    def approve(self, schedule_id, answer=True, ok=True, meanwhile="", **environment):
+        """Run the real command, with an answer in place of the window."""
+        # Replaced from inside: there is no setting or variable that could do it.
+        code = ("import json, sys; from agent_scheduler import approval, cli, store\n"
+                f"def ask(s):\n    open({str(self.fake / 'asked')!r}, 'a').write(json.dumps(s) + chr(10))\n    {meanwhile or 'pass'}\n"
+                f"    return {answer}\n"
+                "approval.ask = ask; sys.exit(cli.main(sys.argv[1:]))")
+        done = subprocess.run([sys.executable, "-c", code, "approve", schedule_id, "--json"], capture_output=True, text=True,
+                              env={**os.environ, "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1", **environment},
+                              cwd=self.project, timeout=60)
+        self.assertEqual(done.returncode, 0 if ok else 1, done.stdout + done.stderr)
+        return json.loads(done.stdout)
+
+    def asked(self):
+        path = self.fake / "asked"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
     def add(self, *arguments, **environment):
         return self.tool("add", "--name", "Morning review", "--days", "weekdays", "--at", "09:00",
                          "--prompt", "Look around", *arguments, **environment)

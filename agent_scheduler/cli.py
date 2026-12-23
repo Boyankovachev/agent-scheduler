@@ -11,7 +11,7 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import __version__, agents, dialogs, notify, paths, runner, schedule, store, summary
+from . import __version__, agents, approval, dialogs, notify, paths, runner, schedule, store, summary
 from .agents import AgentError
 from .schedule import ScheduleError
 from .schedulers import SCHEDULER
@@ -25,8 +25,9 @@ SHOWN_TIMES = 3
 def calling_agent() -> str:
     """The agent running this command, or empty when a person is.
 
-    Agents mark the commands they run. This keeps honest agents to the rules
-    below. It can't stop one that sets out to get around them.
+    Agents mark the commands they run. This is for telling you who did what,
+    and for stopping an honest agent early. No permission may rest on it: an
+    agent can leave the mark out.
     """
     if os.environ.get("CLAUDECODE"):
         return "Claude Code"
@@ -44,24 +45,28 @@ def commit(fields: dict) -> dict:
         raw = {**(before or {"added_by": by}), **fields}
         raw["when"] = _whole(raw.get("when"), before)
         clean = store.validate(raw)
-        # An agent can't grant itself free rein: a person approves that in the
-        # panel. Saving the form isn't approval, since that is easily done
-        # without noticing what is being approved.
-        free = agents.unrestricted(clean["agent"], clean["permission"])
-        clean["approved"] = not by and not (free and before and before["needs_approval"])
-        clean["needs_approval"] = free and not clean["approved"]
         if before:
             SCHEDULER.check({**clean, "id": before["id"]})
         saved = store.save_schedule(clean)
+        # An approval ends with what it was for, and doesn't come back when
+        # the schedule does.
+        if (not before or store.fingerprint(before) != store.fingerprint(saved)
+                or saved["enabled"] and not before["enabled"]):
+            approval.withdraw(saved["id"])
         try:
-            SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
+            runner.sync_timers(restart=saved["id"])
         except SchedulerError:
             if not before:
                 store.delete_schedule(saved["id"])
             raise
-        summary.write()
+    saved = _shown(saved)
     _tell(f"{by} changed a schedule" if before else f"{by} added a schedule", saved)
     return saved
+
+
+def _shown(s: dict) -> dict:
+    """A schedule as we answer with it: also whether it's off until you approve it."""
+    return {**s, "needs_approval": s["enabled"] and approval.waits(s)}
 
 
 def _whole(when, before: dict | None):
@@ -80,17 +85,16 @@ def _tell(what: str, s: dict) -> None:
         notify.send("added", what, body + (". Approve it in the panel to turn it on." if s["needs_approval"] else ""))
 
 
-def switch(schedule_id: str, **fields) -> dict:
+def switch(schedule_id: str, enabled: bool) -> dict:
     with store.lock():
         s = store.get_schedule(schedule_id)
-        if fields.get("enabled") and calling_agent() and agents.unrestricted(s["agent"], s["permission"]):
+        if enabled and not s["enabled"]:
             # Turning it back on is as good as adding it.
-            fields.update(approved=False, needs_approval=True)
-        SCHEDULER.check({**s, **fields})
-        saved = store.change_schedule(schedule_id, **fields)
-        SCHEDULER.sync(store.list_schedules(), restart=saved["id"])
-        summary.write()
-    return saved
+            approval.withdraw(schedule_id)
+        SCHEDULER.check({**s, "enabled": enabled})
+        saved = store.change_schedule(schedule_id, enabled=enabled)
+        runner.sync_timers(restart=saved["id"])
+    return _shown(saved)
 
 
 def when_from(args) -> dict | None:
@@ -139,7 +143,8 @@ def cmd_edit(args):
 def _facts(s: dict) -> list[str]:
     lines = [f"  When    {schedule.describe(s['when'])}", f"  Folder  {s['folder']}"]
     if s["needs_approval"]:
-        lines.append("  Off until it's approved in the panel, because it runs without asking for permission.")
+        lines.append("  Off until you approve it, because it runs without asking for permission.")
+        lines.append(f"          Do that in the panel, or with: agent-scheduler approve {s['id']}")
     elif not s["enabled"]:
         lines.append("  Paused")
     elif reason := SCHEDULER.blocked(s):
@@ -193,27 +198,40 @@ def cmd_pause(args):
 def cmd_resume(args):
     saved = switch(args.id, enabled=True)
     _tell(f"{calling_agent()} turned on a schedule", saved)
-    note = " It still has to be approved in the panel." if saved["needs_approval"] else ""
-    return saved, f"“{saved['name']}” is on.{note}"
+    if saved["needs_approval"]:
+        return saved, (f"“{saved['name']}” stays off until you approve it. "
+                       f"Do that in the panel, or with: agent-scheduler approve {saved['id']}")
+    return saved, f"“{saved['name']}” is on."
 
 
 def cmd_approve(args):
     if calling_agent():
         raise ScheduleError("Only a person can approve a schedule. Do it in the panel.")
+    s = store.get_schedule(args.id)
+    if not approval.waits(s):
+        runner.sync_timers()  # what is shown may be from before that changed
+        return _shown(s), f"“{s['name']}” doesn't need your approval."
+    if not approval.ask(s):  # not under the lock: this can take minutes
+        return _shown(s), f"“{s['name']}” wasn't approved."
     with store.lock():
-        s = store.get_schedule(args.id)
-        if args.seen is not None and args.seen != store.fingerprint(s):
-            raise ScheduleError(f"“{s['name']}” was changed after you opened it. Read it again before you approve it.")
-        saved = switch(args.id, approved=True, needs_approval=False)
-    return saved, f"Approved “{saved['name']}”."
+        now = store.get_schedule(args.id)
+        if store.fingerprint(now) != store.fingerprint(s):
+            raise ScheduleError(f"“{s['name']}” was changed while you were reading it. Read it again before you approve it.")
+        approval.grant(now)
+        try:
+            runner.sync_timers(restart=args.id)
+        except BaseException:
+            approval.withdraw(args.id)
+            raise
+    return _shown(now), f"Approved “{s['name']}”."
 
 
 def cmd_remove(args):
     with store.lock():
         gone = store.get_schedule(args.id)
         store.delete_schedule(args.id)
-        SCHEDULER.sync(store.list_schedules())
-        summary.write()
+        approval.withdraw(args.id)
+        runner.sync_timers()
     _tell(f"{calling_agent()} removed a schedule", {**gone, "needs_approval": False})
     left = _left(SCHEDULER.timer(args.id))
     return {"id": args.id, "left": left}, f"Removed “{gone['name']}”. Its past threads stay in your agent.{left}"
@@ -237,7 +255,7 @@ def cmd_list(_args):
 
 
 def cmd_show(args):
-    s = store.get_schedule(args.id)
+    s = _shown(store.get_schedule(args.id))
     extra = [f"  {k.capitalize():<11} {s[k] or 'default'}" for k in ("agent", "model", "effort", "permission")]
     extra += [f"  File        {f}" for f in s["files"]]
     return s, "\n".join([s["name"], *_facts(s), *extra, "", s["prompt"]])
@@ -318,8 +336,7 @@ def cmd_upcoming(args):
 
 
 def cmd_state(_args):
-    with store.lock():
-        SCHEDULER.sync(store.list_schedules())
+    runner.sync_timers()
     runner.refresh()
     found = summary.write()
     return found, json.dumps(found, ensure_ascii=False)
@@ -374,8 +391,9 @@ def cmd_run(args):
 
 def cmd_run_now(args):
     s = store.get_schedule(args.id)
-    if s["needs_approval"]:
-        raise ScheduleError(f"“{s['name']}” is waiting for your approval.")
+    if approval.waits(s):
+        how = "" if s["enabled"] else f" Turn it on first, or use: agent-scheduler approve {s['id']}"
+        raise ScheduleError(f"“{s['name']}” is waiting for your approval.{how}")
     SCHEDULER.start_detached(["run", args.id, "--now"], f"Run {s['name']} now")
     return {"id": args.id}, f"Starting “{s['name']}”."
 
@@ -463,7 +481,7 @@ def cmd_doctor(_args):
                    "Install libnotify."))
     checks.append(("The timers' command", paths.program().is_file(), f"Missing: {paths.program()}"))
     with store.lock():
-        SCHEDULER.sync(store.list_schedules())
+        runner.sync_timers()
         checks += [(f"The timer of “{s['name']}”", False, reason)
                    for s in store.list_schedules() if (reason := SCHEDULER.blocked(s))]
     lines = [f"{'ok  ' if ok else 'FAIL'} {name}{'' if ok else ': ' + hint}" for name, ok, hint in checks]
@@ -530,8 +548,8 @@ def parser() -> argparse.ArgumentParser:
     command("show", cmd_show, "Show one schedule in full", schedule_id)
     command("pause", cmd_pause, "Stop a schedule without removing it", schedule_id)
     command("resume", cmd_resume, "Turn a paused schedule on again", schedule_id)
-    command("approve", cmd_approve, "Approve a schedule an agent added", schedule_id,
-            arg("--seen", help="only if it is still the one with this “seen” value from “list --json”"))
+    command("approve", cmd_approve, "Show a schedule that runs without asking, for you to approve", schedule_id,
+            arg("--seen", help=argparse.SUPPRESS))  # the app of 0.2.0 sends it
     command("remove", cmd_remove, "Remove a schedule", schedule_id)
     command("run-now", cmd_run_now, "Start a run right now", schedule_id)
     command("runs", cmd_runs, "List past and current runs", arg("id", nargs="?", help="only this schedule's"),

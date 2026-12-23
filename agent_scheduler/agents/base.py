@@ -73,8 +73,8 @@ class Agent:
         """Why a run in this folder would be refused: {"message", "fix"}."""
         return None
 
-    def unrestricted(self, permission: str) -> bool:
-        """Whether this permission lets a run do anything without asking."""
+    def unrestricted(self, permission: str, folder: str) -> bool:
+        """Whether this permission lets a run in this folder do anything without asking."""
         return False
 
     def start(self, launch: Launch) -> Started:

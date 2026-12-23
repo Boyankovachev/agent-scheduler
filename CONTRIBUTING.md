@@ -50,6 +50,7 @@ Agent thread <──────── own systemd scope <──── agent-sch
 |---|---|
 | `agent_scheduler/schedule.py` | When things run. Simple schedules and cron both become the same rules |
 | `agent_scheduler/runner.py` | One run, from checks to notification |
+| `agent_scheduler/approval.py` | Whether you approved a schedule that may do anything, and the window that asks |
 | `agent_scheduler/agents/` | One file per agent |
 | `agent_scheduler/schedulers/` | One file per system: systemd for now |
 | `agent_scheduler/store.py` | Schedules and runs, as JSON files |
@@ -67,6 +68,7 @@ Some decisions that look odd until you know why:
 - **Attached files are allowed with a `Read(...)` rule, not `--add-dir`.** That needs the folder to be trusted, and loads Claude settings from it.
 - **Conversations are read from Claude's own files.** Claude has no command for it, and the format isn't documented. Only `thread` and `search` depend on it: anything unfamiliar is stepped over, and running and opening threads never needs it.
 - **We never accept anything for the user.** Trusting a folder, Claude's bypass warning and signing in all open the agent itself.
+- **Approval never depends on who is calling.** Agents mark their commands with `CLAUDECODE`, but they can leave it out. So everyone gets the same window, systemd starts it outside the caller's environment, and no setting replaces the programs behind it. Tests replace `approval.ask` inside Python instead.
 - **Names and prompts are untrusted text.** In the panel they go through `PlainText`, and to programs as separate arguments, never through a shell.
 
 ## Add a language

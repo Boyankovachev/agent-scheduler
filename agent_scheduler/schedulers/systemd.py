@@ -11,7 +11,7 @@ import subprocess
 from contextlib import suppress
 from pathlib import Path
 
-from .. import paths, schedule, store
+from .. import approval, paths, schedule, store
 
 SERVICE = f"{paths.APP}@.service"
 MARK = "# Written by agent-scheduler. Changes here are overwritten.\n"
@@ -97,6 +97,9 @@ class Systemd:
         if reason := self.blocked(s):
             raise SchedulerError(reason)
 
+    def has_timer(self, s: dict) -> bool:
+        return _ours(paths.systemd_units() / self.timer(s["id"]))
+
     def not_ours(self) -> list[str]:
         """Units that have a name like ours, but that we didn't write."""
         units = paths.systemd_units()
@@ -173,7 +176,7 @@ class Systemd:
 
 
 def active(s: dict) -> bool:
-    return bool(s["enabled"]) and not s["needs_approval"]
+    return bool(s["enabled"]) and not approval.waits(s)
 
 
 def _text(value: str) -> str:

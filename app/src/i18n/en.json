@@ -1,5 +1,4 @@
 {
-  "%1 added this, and it may do anything without asking. Read the prompt before you approve it.": "%1 added this, and it may do anything without asking. Read the prompt before you approve it.",
   "%1 at %2": "%1 at %2",
   "%1 h %2 min": "%1 h %2 min",
   "%1 has no auto mode. Claude will ask before changes instead.": "%1 has no auto mode. Claude will ask before changes instead.",
@@ -21,11 +20,9 @@
   "Agent": "Agent",
   "Agent Scheduler couldn't be started.": "Agent Scheduler couldn't be started.",
   "All folders": "All folders",
-  "An agent": "An agent",
   "Any model": "Any model",
   "Any schedule": "Any schedule",
   "Any status": "Any status",
-  "Approve": "Approve",
   "Ask every time": "Ask every time",
   "Auto": "Auto",
   "Back": "Back",
